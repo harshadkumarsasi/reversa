@@ -15,6 +15,7 @@ import { ReceiptId } from "@/components/ReceiptId";
 import { clock, money, short } from "@/lib/format";
 import { useNetwork } from "@/lib/network";
 import { deriveReceipt, type PaidEvent, type ReceiptOrder, type RefundEvent, type SettledEvent } from "@/lib/receipt";
+import { RefundedBalance } from "./RefundedBalance";
 import { RefundRequestForm } from "./RefundRequestForm";
 import { paidEvent, refundedEvent, reversaAbi, settledEvent, statusName, type OrderStatus } from "@/lib/reversa-abi";
 
@@ -256,6 +257,7 @@ export function ReceiptClient({ orderKey }: { orderKey: Hex }) {
             </button>
           </div>
         )}
+        {snap.order.refunded > 0n && <RefundedBalance payer={snap.order.payer} />}
         <dl className="amounts">
           <div className="amount-box">
             <dt>Paid</dt>

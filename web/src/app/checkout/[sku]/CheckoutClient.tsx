@@ -11,7 +11,7 @@ import { readContract, signTypedData, simulateContract, waitForTransactionReceip
 import { CheckIcon } from "@/components/Icons";
 import { ProductArt } from "@/components/ProductArt";
 import { useToast } from "@/components/Toast";
-import { useToken } from "@/components/useToken";
+import { useToken, useTokenBalance } from "@/components/useToken";
 import { explain } from "@/lib/errors";
 import { ReceiptId } from "@/components/ReceiptId";
 import { money, newOrderId, short } from "@/lib/format";
@@ -77,14 +77,7 @@ export function CheckoutClient({ product }: { product: { sku: string; name: stri
     if (relay.data) setMode(relay.data.enabled ? "gasless" : "standard");
   }, [relay.data]);
 
-  const balance = useReadContract({
-    address: token.address,
-    abi: erc20Abi,
-    functionName: "balanceOf",
-    args: address ? [address] : undefined,
-    chainId,
-    query: { enabled: onChain && Boolean(token.address) },
-  });
+  const balance = useTokenBalance();
   const hold = useReadContract({ address: reversa, abi: reversaAbi, functionName: "holdSeconds", chainId, query: { enabled: Boolean(reversa) } });
 
   const amount = parseUnits(product.price, token.decimals);
