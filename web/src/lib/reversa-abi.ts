@@ -1,4 +1,4 @@
-import { parseAbi } from "viem";
+import { parseAbi, parseAbiItem } from "viem";
 
 /**
  * ABI of contracts/src/Reversa.sol (the parts the web app uses).
@@ -74,3 +74,8 @@ const STATUS_NAMES = Object.keys(ORDER_STATUS) as OrderStatus[];
 export function statusName(code: number): OrderStatus {
   return STATUS_NAMES[code] ?? "None";
 }
+
+// Single events, typed, for getLogsChunked.
+export const paidEvent = parseAbiItem("event Paid(bytes32 indexed orderKey, bytes32 orderId, address indexed payer, uint256 amount)");
+export const refundedEvent = parseAbiItem("event Refunded(bytes32 indexed orderKey, address indexed payer, uint256 amount, uint8 reason, address indexed by)");
+export const settledEvent = parseAbiItem("event Settled(bytes32 indexed orderKey, uint256 toMerchant, uint256 fee)");
