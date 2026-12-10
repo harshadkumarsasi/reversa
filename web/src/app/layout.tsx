@@ -3,6 +3,7 @@ import { Inter, Inter_Tight, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
+import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -24,11 +25,23 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", title: "Reversa: checkout with protected refunds", description },
 };
 
-export const viewport: Viewport = { themeColor: "#0b6b5c", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#0b6b5c" },
+    { media: "(prefers-color-scheme: dark)", color: "#0a0e14" },
+  ],
+  colorScheme: "light dark",
+  width: "device-width",
+  initialScale: 1,
+};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${interTight.variable} ${jetbrains.variable}`}>
+    <html lang="en" className={`${inter.variable} ${interTight.variable} ${jetbrains.variable}`} suppressHydrationWarning>
+      <head>
+        {/* Sets the theme before first paint so there is no flash. data-theme is the only thing it touches, hence suppressHydrationWarning above. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body>
         <Providers>
           <Header />

@@ -1,5 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="9" fill="#0b6b5c"/>
-  <path d="M21.5 11.5H13a4.5 4.5 0 0 0 0 9h6" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M17.5 8l4 3.5-4 3.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <style>
+    .bg { fill: #0b6b5c; } .fg { stroke: #fff; }
+    @media (prefers-color-scheme: dark) { .bg { fill: #23a18a; } .fg { stroke: #04211b; } }
+  </style>
+  <rect class="bg" width="32" height="32" rx="9"/>
+  <path class="fg" d="M21.5 11.5H13a4.5 4.5 0 0 0 0 9h6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path class="fg" d="M17.5 8l4 3.5-4 3.5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

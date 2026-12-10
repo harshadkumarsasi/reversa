@@ -1,5 +1,5 @@
 /** Simple line art per sku, so the shop has pictures without shipping image files. */
-const stroke = { stroke: "#0b6b5c", strokeWidth: 2.2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, fill: "none" };
+const stroke = { stroke: "var(--brand-text)", strokeWidth: 2.2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, fill: "none" };
 
 export function ProductArt({ sku }: { sku: string }) {
   return (

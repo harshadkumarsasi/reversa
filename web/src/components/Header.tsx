@@ -4,6 +4,7 @@ import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { useAccount } from "wagmi";
 import { useNetwork } from "@/lib/network";
 import { SiteHeader } from "./SiteHeader";
+import { ThemeToggle } from "./ThemeToggle";
 
 export function Header() {
   const { isConnected, chainId } = useAccount();
@@ -15,7 +16,12 @@ export function Header() {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <SiteHeader endSlot={<ConnectButton chainStatus="none" showBalance={false} accountStatus={{ smallScreen: "avatar", largeScreen: "address" }} />} />
+      <SiteHeader endSlot={
+          <>
+            <ThemeToggle />
+            <ConnectButton chainStatus="none" showBalance={false} accountStatus={{ smallScreen: "avatar", largeScreen: "address" }} />
+          </>
+        } />
       {switchingTo && (
         <div className="banner info" role="status">
           <div className="shell">
