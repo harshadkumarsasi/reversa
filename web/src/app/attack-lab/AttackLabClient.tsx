@@ -6,12 +6,13 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo } from "react";
 import { parseEventLogs, type Address, type Hex, type PublicClient } from "viem";
-import { usePublicClient, useReadContracts } from "wagmi";
+import { useAccount, usePublicClient, useReadContract, useReadContracts } from "wagmi";
 import { ReceiptId } from "@/components/ReceiptId";
 import { useToken } from "@/components/useToken";
 import { describeAgent, gaugeShares, type AgentRaw } from "@/lib/agent";
-import { ATTACKS, buildScenarios, hasRecipient, judge, signatureOf, type EvidenceRow } from "@/lib/attacks";
+import { ATTACKS, buildScenarios, hasFunds, hasRecipient, judge, PIN_PRICE_UNITS, signatureOf, type EvidenceRow } from "@/lib/attacks";
 import { describeRefundCode } from "@/lib/errors";
+import { erc20Abi as tokenAbi } from "@aevum-kit/aevum";
 import { money, short } from "@/lib/format";
 import { useNetwork } from "@/lib/network";
 import { refundedEvent, reversaAbi } from "@/lib/reversa-abi";
@@ -47,8 +48,8 @@ export function AttackLabClient({ evidence }: { evidence: EvidenceRow[] }) {
       ) : (
         <>
           <Containment />
-          <LiveChecks />
           <Recorded evidence={evidence} />
+          <LiveChecks />
           <WhereRefundsGo />
         </>
       )}
@@ -210,8 +211,9 @@ function LiveChecks() {
       </div>
       <p className="fine">
         Each card asks the real contract (<code>previewRefund</code>, a free dry run of the same checks <code>refund</code> makes, in the same order) whether an attack on a real order would be
-        allowed. Nothing is sent.
+        allowed. Nothing is sent. The first three need an order still inside its 5 minute hold window.
       </p>
+      <TryItYourself />
       {ledger.isError || codes.isError || meta.isError ? (
         <div className="card empty" role="alert">
           <h2>We could not reach the network</h2>
@@ -239,7 +241,7 @@ function LiveChecks() {
               <article key={s.spec.id} className="card stack-sm" aria-label={s.spec.title}>
                 <div className="row-between">
                   <h3 style={{ fontSize: "var(--fs-base)" }}>{s.spec.title}</h3>
-                  {v ? <span className={`status-pill ${v.blocked ? "good" : "bad"}`}>{v.blocked ? "✓ Blocked" : "✗ Would be allowed"}</span> : <span className="status-pill neutral">No order yet</span>}
+                  {v ? <span className={`status-pill ${v.blocked ? "good" : "bad"}`}>{v.blocked ? "✓ Blocked" : "✗ Would be allowed"}</span> : <span className="status-pill neutral">{s.needsLive ? "No live order" : "No order yet"}</span>}
                 </div>
                 <p className="fine">{s.spec.plain}</p>
                 {s.order && info ? (
@@ -271,8 +273,12 @@ function LiveChecks() {
                     <p className="fine">{info.message}</p>
                     {v?.earlierCheck && <p className="fine">A stricter check fired first: the contract checks in a fixed order, so this order is stopped before it reaches this attack&apos;s own check. That check is shown in the recorded attacks below.</p>}
                   </>
+                ) : s.needsLive ? (
+                  <p className="fine" role="status">
+                    No live held order right now. See the recorded attacks above for the real error.
+                  </p>
                 ) : (
-                  <p className="fine">No real order is in the right state for this check yet. Buy something and let the window pass, or see the recorded attacks below.</p>
+                  <p className="fine">No real order is in this state yet. See the recorded attacks above.</p>
                 )}
               </article>
             );
@@ -280,6 +286,38 @@ function LiveChecks() {
         </div>
       )}
     </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Try it yourself (only for a connected wallet that can pay for a pin)
+// ---------------------------------------------------------------------------
+function TryItYourself() {
+  const { net } = useNetwork();
+  const token = useToken();
+  const { address, isConnected, chainId } = useAccount();
+  const onChain = isConnected && chainId === net.chain.id;
+  const balance = useReadContract({
+    address: token.address,
+    abi: tokenAbi,
+    functionName: "balanceOf",
+    args: address ? [address] : undefined,
+    chainId: net.chain.id,
+    query: { enabled: onChain && Boolean(token.address) },
+  });
+  // Shown only when it can actually be done: a connected wallet, on this network, holding enough tUSD8.
+  if (!onChain || !hasFunds(balance.data as bigint | undefined)) return null;
+  return (
+    <aside className="notice info" aria-label="Try it yourself">
+      <strong>Try it yourself</strong>
+      <span>
+        The first three checks need an order that is still inside its 5 minute hold window. Buying the <strong>0.05 {token.symbol} sticker pack</strong> creates one: for the next 5 minutes this page uses it for those cards
+        (it refreshes every 20 seconds). Afterwards you can request a refund on its receipt to get your {money(PIN_PRICE_UNITS, token.decimals)} {token.symbol} back. A refund can only come back to your wallet.
+      </span>
+      <Link className="btn small" style={{ alignSelf: "flex-start", marginTop: 4 }} href="/checkout/sticker-pack">
+        Open the shop and buy it
+      </Link>
+    </aside>
   );
 }
 
