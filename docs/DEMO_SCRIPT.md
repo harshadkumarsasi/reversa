@@ -1,6 +1,41 @@
 # Demo script
 
-(The timed 3-minute version is added below in the 3C part. This section covers the refund flows you walk through live.)
+Two parts: a timed **3-minute pitch** (this section) and the detailed **flows** you walk through live (below).
+
+## Before you start (5 minutes, not part of the 3)
+
+- Two browser profiles (or two wallet accounts): **Customer** (holds at least 0.40 tUSD8, not the owner) and **Owner** (`0xc72C…1301`, has a little tQDAY).
+- The site is open and the **relayer** and **agent** wallets have tQDAY (check `/api/relay` says `{"enabled":true}`).
+- **Two minutes before you start talking**, as the customer, buy the **Canvas tote** (0.25 tUSD8). Its 5 minute hold window must still be open at 1:45. Keep that receipt in a tab.
+- Open these tabs: shop `/`, `/merchant` (Owner profile), `/attack-lab`, `docs/DEPLOYMENTS.md` on GitHub, and an explorer tab on the first order's settle tx.
+- Know the numbers: agent limits **0.2 per refund / 0.5 per day / 1.0 lifetime**, hold window **5 minutes**, fee **0.5%**.
+
+## The 3-minute script
+
+| Time | Beat | Say | Do |
+|---|---|---|---|
+| **0:00 to 0:15** (15 s) | **Problem** | "Refund automation is great until the key that can send refunds gets tricked or stolen. Today that key can drain the till." | Shop page on screen. Nothing to click. |
+| **0:15 to 0:45** (30 s) | **Gasless buy** | "The customer pays in tUSD8 and signs once. No gas. The money does not go to the shop: it waits in a contract for a short hold window." | Click **Enamel pin** → **Pay 0.10 tUSD8** → sign. Toasts run. Click **View your receipt**: *Held safely*, countdown running. |
+| **0:45 to 1:05** (20 s) | **Merchant dashboard** | "The merchant sees every number rebuilt from on-chain events. The refund assistant is limited by the contract, and the worst case if its key is stolen is this number." | Switch to `/merchant`: KPIs, orders table, **Refund assistant** panel (gauge, "Worst case…" line). |
+| **1:05 to 1:45** (40 s) | **Refund request and agent decision** | "The customer asks for a refund and signs it with the wallet that paid. The agent applies the shop's written policy, asks the contract's dry run, then sends it. The refund can only go back to this wallet: the function has no recipient." | On the Enamel pin receipt: **Request a refund** → *Defective* → sign. Green **Refund approved**, receipt turns **Refunded**. Then the **Canvas tote** receipt: *Defective* → sign → amber **Sent to the shop owner for review**. "0.25 is above the agent's 0.20 limit, so it does not refuse: it escalates." |
+| **1:45 to 2:05** (20 s) | **Owner review** | "The owner decides, from their own wallet. No agent key, no relayer." | Owner profile, `/merchant` → **Review queue** → **Load review queue** → **Approve refund** → confirm. Row becomes **Refunded**; the decision log shows Escalated then Approved. |
+| **2:05 to 2:35** (30 s) | **Attack Lab** | "Now try to break it. These are live questions to the real contract, no wallet. A stranger: blocked. Above the limit: blocked. Above what was paid: blocked. After the window or after settlement: blocked." | `/attack-lab`: the `refund(...)` signature with no address, the green **Blocked** cards, then **Where refunds go** (the transfer went to the payer). |
+| **2:35 to 2:50** (15 s) | **Evidence and limits** | "Every step is on Aevum with hashes. And we are honest about limits: a stolen agent key costs at most its lifetime budget, and server rate limits are in memory." | Show `DEPLOYMENTS.md` (first order lifecycle) and the **Recorded on-chain** table in the Attack Lab. Point at the README "Limitations" section. |
+| **2:50 to 3:00** (10 s) | **Close** | "Reversa: an AI refund agent you can trust because the contract, not the agent, enforces the rules." | Back to the shop page. |
+
+Total: 15 + 30 + 20 + 40 + 20 + 30 + 15 + 10 = **180 seconds**.
+
+## Fallback plan if the testnet is slow
+
+The hold window is 5 minutes and blocks take a couple of seconds, so a slow RPC hurts the live beats first. In order:
+
+1. **Slow confirmation on the buy (0:15 to 0:45).** Do not wait on the spinner. Say the one-liner, then open the receipt of an order you bought earlier (any settled or refunded one from the orders table). The timeline is the same story.
+2. **Gasless fails** (the relayer is out of gas or rate-limited). Switch to **Standard** (approve + pay) on the same page, or skip straight to a pre-bought order. Say "gasless needs our relayer funded; here is the same flow".
+3. **The agent or the refund request is slow.** Use the receipt you prepared earlier that already shows the amber *Sent to the shop owner for review* state, and go on to the owner review.
+4. **The owner approval is slow.** Narrate while it confirms ("a legacy transaction, one block"), or show the earlier approved row in the decision log. If the log is empty (it is in server memory only), show the order row's **Refunded** status instead: that comes from the chain.
+5. **The whole chain is unreachable.** The Attack Lab's *Recorded on-chain* table and `docs/DEPLOYMENTS.md` are static evidence with explorer links. Open `docs/EVIDENCE.md` and the first order's three hashes, and walk the story from them.
+6. **Everything is down, or the venue has no wifi.** Run locally against a copy of the chain: `make fork` in one terminal, then `NEXT_PUBLIC_NETWORKS=fork` with the contract address in `NEXT_PUBLIC_REVERSA_FORK` and `make dev` (see `docs/DEPLOY.md` and the README). The Attack Lab works the same on the fork. Say it is a local copy of the testnet.
+7. **Never improvise a claim.** If something cannot be shown live, say "this is recorded on-chain" and show the hash.
 
 ## Flows
 
