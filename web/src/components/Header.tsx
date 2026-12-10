@@ -7,7 +7,10 @@ import { useAccount } from "wagmi";
 import { useNetwork } from "@/lib/network";
 import { Wordmark } from "./Wordmark";
 
-const links = [{ href: "/", label: "Shop" }];
+const links = [
+  { href: "/", label: "Shop" },
+  { href: "/attack-lab", label: "Attack Lab" },
+];
 
 export function Header() {
   const pathname = usePathname();
