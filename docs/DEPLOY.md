@@ -1,0 +1,121 @@
+# Deploying the web app to Vercel
+
+Step by step, for the Reversa demo on **Aevum testnet only**. Nothing here has been deployed for you.
+Read `docs/RELAYER.md` too: the in-memory limits matter on Vercel.
+
+## 1. Before you start
+
+- The contract is already live: `0x33648b39DB3Ed349d05337aeFFD40866DDD0f80D`, deploy block `5343581` (`docs/DEPLOYMENTS.md`).
+- You need three funded wallets, **all different from each other and from the owner**:
+
+  | Wallet | Used for | Needs |
+  |---|---|---|
+  | Relayer (`RELAYER_PRIVATE_KEY`) | pays gas for gasless payments and for "Release funds" | a little tQDAY (1 tQDAY is plenty) |
+  | Agent (`AGENT_PRIVATE_KEY`) | sends the refunds the assistant approves | a little tQDAY for gas. Its **address must equal the on-chain agent** `0xd0B6F74D8D9d0FB1C055C899B4c60404E7cE1451`, so it is the same key you used in `setAgent` |
+  | Owner | the merchant wallet in your browser (dashboard, Revoke) | already set. **Never put the owner key on the server** |
+
+- Never paste a private key into chat, a commit, a screenshot or a build log. Enter it only in the Vercel dashboard.
+- Never use one of anvil's public keys: the app refuses them on Aevum.
+
+## 2. Create the project
+
+1. Push this repo to GitHub (it is already at `harshadkumarsasi/reversa`).
+2. In Vercel: **Add New → Project → Import** the repo.
+3. Project settings on the import screen:
+   - **Framework Preset:** Next.js
+   - **Root Directory:** `web`
+   - **Include source files outside of the Root Directory in the Build Step:** **ON** (the app imports the workspace package `packages/aevum`)
+   - **Install Command:** leave the default (Vercel detects pnpm from `pnpm-lock.yaml`)
+   - **Build Command:** `next build` (default)
+   - **Node.js version:** 22.x or newer (Settings → General)
+4. Do not click Deploy yet. Add the environment variables first (next section).
+
+## 3. Environment variables
+
+Add them under **Settings → Environment Variables**, for **Production** (and Preview if you want previews to work; previews then also spend gas, so prefer Production only).
+
+| Name | Value | Secret? |
+|---|---|---|
+| `NEXT_PUBLIC_NETWORKS` | `aevum` | No (public) |
+| `NEXT_PUBLIC_REVERSA_AEVUM` | `0x33648b39DB3Ed349d05337aeFFD40866DDD0f80D` | No (public) |
+| `NEXT_PUBLIC_DEPLOY_BLOCK_AEVUM` | `5343581` | No (public) |
+| `RELAYER_PRIVATE_KEY` | the relayer wallet's key | **Yes. Mark as Sensitive.** |
+| `AGENT_PRIVATE_KEY` | the agent wallet's key | **Yes. Mark as Sensitive.** |
+| `ANTHROPIC_API_KEY` | optional. If set, Claude acts as a veto on refunds; if empty, the rules engine decides alone | **Yes. Mark as Sensitive.** |
+| `ANTHROPIC_MODEL` | optional, default `claude-opus-5-5` | No |
+| `RELAYER_DAILY_TX_LIMIT` | optional, default 100 (payments + releases per day) | No |
+| `AGENT_DAILY_TX_LIMIT` | optional, default 50 (refund transactions per day) | No |
+| `TRUSTED_IP_HEADER` | `x-vercel-forwarded-for` (so rate limits use the real client IP and not a header a caller can forge) | No |
+| `NEXT_PUBLIC_WC_PROJECT_ID` | optional, only if you want WalletConnect (QR for mobile wallets). Without it, browser-extension wallets work | No (public) |
+
+Rules of thumb:
+
+- Anything starting with `NEXT_PUBLIC_` is **sent to every visitor's browser**. Only put public values there.
+- The three keys are read on the server only (`process.env`) and are never returned or logged by the app.
+- Keep `NEXT_PUBLIC_NETWORKS=aevum`. Do not add `fork` or `local`: they would point wallets at `127.0.0.1`.
+- `.env.local` files are git-ignored and are not used by Vercel. Do not upload them.
+
+## 4. Deploy
+
+Click **Deploy**. If the build fails, open the build log: the usual causes are a missing "include files outside root" setting or Node older than 22.
+
+## 5. The in-memory limits (read this)
+
+The rate limits, the daily caps, the "already submitted" memory, the one-final-answer-per-order memory and the refund decision log all live in the memory of one server instance (`docs/RELAYER.md`). On Vercel, every instance has its own copy and a cold start wipes it. That means:
+
+- A determined caller may get more requests through than the stated limits, and the daily caps can be exceeded.
+- The **decision log on the dashboard is not durable**: it can be empty after a cold start, or show only some decisions. The refunds themselves are permanent on chain.
+- A customer whose refund was denied could ask again after a cold start. The rules give the same answer. If Claude is on, it could answer differently, but it can still only veto, never approve what the rules deny.
+
+What still holds on any host (enforced on chain, or before sending):
+
+- A customer cannot be charged twice for the same order, and an order cannot be settled twice.
+- Only the exact price is sponsored, only our own functions are called, and every transaction is simulated first.
+- A refund can only go to the payer, never above what was paid, and never beyond the agent's per-refund, daily and lifetime budgets (0.2 / 0.5 / 1.0 tUSD8). **The worst case of a stolen agent key is the lifetime budget.**
+- The worst case of weak relayer limits is that the relayer wallet is spent faster. Keep only a small amount of tQDAY in the relayer and agent wallets, and top up by hand.
+
+Before real use, move the limits, the idempotency memory and the decision log to a shared store (Redis/Upstash or a database). That is not done yet.
+
+## 6. Check the live site
+
+Replace `https://YOUR-SITE` with the Vercel URL.
+
+**Basics**
+- [ ] `https://YOUR-SITE/` shows the Reversa shop with 3 items (0.05, 0.10, 0.25 tUSD8). No "starter kit" wording.
+- [ ] The browser tab shows the Reversa icon. Open the browser console: no red errors.
+- [ ] On a phone (or a 375px wide window) there is no sideways scrolling.
+- [ ] `https://YOUR-SITE/dev` loads (developer tools) and its page source contains `noindex`.
+
+**API switches** (each should answer in a second or two)
+- [ ] `curl https://YOUR-SITE/api/relay` returns `{"enabled":true}`. If `false`: `RELAYER_PRIVATE_KEY` is missing, malformed, or an anvil key.
+- [ ] `curl https://YOUR-SITE/api/settle` returns `{"enabled":true}`.
+- [ ] `curl https://YOUR-SITE/api/agent` returns `{"enabled":true,"claude":...}`. `claude` is `true` only if `ANTHROPIC_API_KEY` is set.
+- [ ] `curl -i https://YOUR-SITE/api/agent/audit` returns `401` (the log is owner only).
+
+**Secrets are not exposed**
+- [ ] View the page source and search the downloaded JavaScript for `PRIVATE_KEY` and for your key's first characters. Neither appears.
+- [ ] Open the Vercel deployment's **Runtime Logs** after a purchase and a refund request: no key, no signature and no full request body is logged.
+
+**A full lifecycle with a customer wallet** (a wallet that is not the owner, holding at least 0.10 tUSD8)
+- [ ] Pay 0.10 on the Enamel pin page with **Gasless**. Toasts show the steps and the receipt opens.
+- [ ] The receipt shows **Held safely** with a countdown. The Paid transaction link opens on the explorer.
+- [ ] **Request a refund** (reason "Defective"): approved, the receipt becomes **Refunded**, and the refund transaction link works.
+- [ ] Buy another item and let the 5 minute window pass. The receipt shows **Ready to release**; press **Release funds**; it becomes **Completed**.
+
+**Merchant dashboard** (connect the owner wallet `0xc72C…1301`)
+- [ ] `/merchant` shows "Owner wallet connected", the KPIs match the orders table, and the orders match the explorer.
+- [ ] The refund assistant panel shows Active, the 10-day expiry, the 0.2 / 0.5 / 1.0 limits and the gauge.
+- [ ] **Load decision log** asks for one free signature and lists the decisions (it may be empty after a cold start: see section 5).
+- [ ] **Export CSV** downloads a file with one row per order.
+- [ ] Do **not** press Revoke unless you mean it. It is real and immediate.
+- [ ] Connect any other wallet: the page is read-only, with no Revoke, Release or decision-log buttons.
+
+**Money and limits**
+- [ ] Relayer and agent wallets still have tQDAY after the test (check the explorer). Top up if low.
+- [ ] After the test, the agent's `totalSpent` on the explorer or the dashboard equals what was refunded by the assistant.
+
+## 7. If something goes wrong
+
+- **Roll back:** Vercel → Deployments → pick the previous good one → **Promote to Production**.
+- **Suspected key leak:** rotate the relayer key at once (new wallet, new Vercel value, redeploy). For the agent key, press **Revoke** on the dashboard first, then set up a new agent by hand with `setAgent` (which resets its budgets), then update `AGENT_PRIVATE_KEY`.
+- **Gasless stopped working:** the relayer is probably out of tQDAY, or it hit its daily cap. Customers can still use the Standard method.

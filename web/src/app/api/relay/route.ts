@@ -27,6 +27,8 @@ import { reversaAbi } from "@/lib/reversa-abi";
  * before every send, but the limits are weaker. See docs/RELAYER.md before deploying.
  */
 export const runtime = "nodejs";
+/** Seconds a serverless host may let this route run (it waits on the chain, and for /api/agent also on Claude). */
+export const maxDuration = 30;
 
 const PER_IP_PER_MINUTE = 10;
 const PER_PAYER_PER_MINUTE = 3;

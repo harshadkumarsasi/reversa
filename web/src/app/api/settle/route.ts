@@ -18,6 +18,8 @@ import { reversaAbi } from "@/lib/reversa-abi";
  * IN-MEMORY LIMITATION: limits and idempotency memory live in this process (see lib/relayer-server.ts and docs/RELAYER.md).
  */
 export const runtime = "nodejs";
+/** Seconds a serverless host may let this route run (it waits on the chain, and for /api/agent also on Claude). */
+export const maxDuration = 30;
 
 const PER_IP_PER_MINUTE = 10;
 const PER_ORDER_PER_MINUTE = 3;

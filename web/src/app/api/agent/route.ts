@@ -24,6 +24,8 @@ import { reversaAbi } from "@/lib/reversa-abi";
  * process (docs/RELAYER.md). The contract's own budgets (per refund, daily, lifetime) are what really bound the money.
  */
 export const runtime = "nodejs";
+/** Seconds a serverless host may let this route run (it waits on the chain, and for /api/agent also on Claude). */
+export const maxDuration = 30;
 
 const PER_IP_PER_MINUTE = 6;
 const PER_ORDER_PER_MINUTE = 4;
