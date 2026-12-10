@@ -36,7 +36,7 @@ export async function GET() {
 }
 
 function publicOutcome(o: Outcome, existing = false) {
-  return { decision: o.decision, message: o.message, engine: o.engine, amount: o.amount?.toString(), hash: o.hash, escalate: o.escalate, existing };
+  return { decision: o.decision, message: o.message, engine: o.engine, amount: o.amount?.toString(), hash: o.hash, existing };
 }
 
 export async function POST(req: Request) {

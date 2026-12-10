@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { processRefundRequest, type FlowDeps, type FlowInput } from "./agent-flow";
+import { ESCALATE_CODES, processRefundRequest, type FlowDeps, type FlowInput } from "./agent-flow";
 import { describeRefundCode } from "./errors";
 import type { JudgeFacts } from "./llm-judge";
 
@@ -40,9 +40,18 @@ describe("previewRefund gating", () => {
       const { d, send } = deps({ preview: async () => code });
       const out = await processRefundRequest(input(), d);
       expect(send).not.toHaveBeenCalled();
-      expect(out).toMatchObject({ decision: "blocked", engine: "contract", code, escalate: true });
+      expect(out).toMatchObject({ engine: "contract", code });
+      expect(out.decision).toBe(ESCALATE_CODES.has(code) ? "escalated" : "denied");
       expect(out.message).toContain(describeRefundCode(code).message);
     }
+  });
+
+  it("escalates (amber) when the assistant is out of room, and denies (red) when nobody could refund", async () => {
+    expect([...ESCALATE_CODES].sort((a, b) => a - b)).toEqual([2, 3, 10, 11, 12]); // switched off, expired, per-refund cap, daily, lifetime
+    const { d } = deps({ preview: async () => 11 });
+    expect(await processRefundRequest(input(), d)).toMatchObject({ decision: "escalated", amount: 100_000n });
+    const closed = deps({ preview: async () => 7 }).d; // hold window closed: the owner cannot refund either
+    expect((await processRefundRequest(input(), closed)).decision).toBe("denied");
   });
 
   it("asks previewRefund as the agent, with the amount the rules chose", async () => {
@@ -108,6 +117,30 @@ describe("who can ask, and who gets paid", () => {
   });
 });
 
+describe("escalation", () => {
+  const big: Partial<FlowDeps> = { readOrder: async () => ({ payer: PAYER, amount: 250_000n, refunded: 0n, releaseAt: 1300n, settled: false }) };
+  it("a request above the per-refund cap is escalated with the amount, never denied, and nothing is sent", async () => {
+    const { d, send, preview } = deps(big);
+    const out = await processRefundRequest(input(), d);
+    expect(out).toMatchObject({ decision: "escalated", engine: "rules", amount: 250_000n });
+    expect(out.message).toMatch(/^Sent to the shop owner for review/);
+    expect(send).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+  });
+  it("a rule denial (change of mind at 0.10) is a denial, not an escalation", async () => {
+    const { d } = deps({ readOrder: async () => ({ payer: PAYER, amount: 100_000n, refunded: 0n, releaseAt: 1300n, settled: false }) });
+    expect((await processRefundRequest(input({ reason: 5 }), d)).decision).toBe("denied");
+  });
+  it("a Claude veto is a denial, not an escalation", async () => {
+    const { d } = deps({ judge: async () => ({ action: "deny", justification: "No." }) });
+    expect((await processRefundRequest(input(), d)).decision).toBe("denied");
+  });
+  it("a transient send failure is neither: it can be retried", async () => {
+    const { d } = deps({ send: async () => { throw new Error("rpc"); } });
+    expect((await processRefundRequest(input(), d)).decision).toBe("blocked");
+  });
+});
+
 describe("optional Claude judge is a veto, never an approval", () => {
   it("can turn a yes into a no, and nothing is sent", async () => {
     const { d, send, preview } = deps({ judge: async () => ({ action: "deny", justification: "That doesn't look right." }) });
@@ -121,7 +154,7 @@ describe("optional Claude judge is a veto, never an approval", () => {
     const judge = vi.fn(async (_f: JudgeFacts) => ({ action: "refund" as const, justification: "Sure!" }));
     const { d, send } = deps({ judge, readOrder: async () => ({ payer: PAYER, amount: 250_000n, refunded: 0n, releaseAt: 1300n, settled: false }) });
     const out = await processRefundRequest(input(), d);
-    expect(out.decision).toBe("denied");
+    expect(out.decision).toBe("escalated"); // above the cap: the owner decides, the judge is not asked
     expect(judge).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
@@ -129,7 +162,7 @@ describe("optional Claude judge is a veto, never an approval", () => {
   it("a yes from the judge still has to pass previewRefund", async () => {
     const { d, send } = deps({ judge: async () => ({ action: "refund", justification: "Approved." }), preview: async () => 11 });
     const out = await processRefundRequest(input(), d);
-    expect(out.decision).toBe("blocked");
+    expect(out.decision).toBe("escalated"); // code 11, daily budget
     expect(send).not.toHaveBeenCalled();
   });
 

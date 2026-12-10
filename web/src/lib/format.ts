@@ -6,9 +6,13 @@ export function newOrderId(): Hex {
   return keccak256(toHex(bytes));
 }
 
-/** Short, human-friendly label for a bytes32 id: #A1B2-C3D4. */
-export function orderLabel(id: string): string {
-  return `#${id.slice(2, 6).toUpperCase()}-${id.slice(-4).toUpperCase()}`;
+/**
+ * THE short form of an order's identity, used on every page, in the decision log and in the review queue: the first 4 and
+ * last 4 hex characters of the receipt ID (the orderKey), like #F96C-38E1. The full receipt ID is the page's URL, the
+ * hover text (see components/ReceiptId.tsx) and the CSV. Never derive a label from the orderId: a customer sees one ID.
+ */
+export function receiptLabel(orderKey: string): string {
+  return `#${orderKey.slice(2, 6).toUpperCase()}-${orderKey.slice(-4).toUpperCase()}`;
 }
 
 export function short(value: string, head = 6, tail = 4): string {

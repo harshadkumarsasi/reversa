@@ -13,7 +13,8 @@ import { ProductArt } from "@/components/ProductArt";
 import { useToast } from "@/components/Toast";
 import { useToken } from "@/components/useToken";
 import { explain } from "@/lib/errors";
-import { money, newOrderId, orderLabel, short } from "@/lib/format";
+import { ReceiptId } from "@/components/ReceiptId";
+import { money, newOrderId, short } from "@/lib/format";
 import { useNetwork } from "@/lib/network";
 import { computeAuthNonce, computeOrderKey, SIGNATURE_SECONDS } from "@/lib/reversa";
 import { reversaAbi } from "@/lib/reversa-abi";
@@ -261,8 +262,8 @@ export function CheckoutClient({ product }: { product: { sku: string; name: stri
           </div>
           <div className="row-between">
             <h2>{product.name}</h2>
-            <span className="mono" style={{ color: "var(--text-muted)" }} aria-label="Order number">
-              {orderId ? orderLabel(orderId) : <span className="skeleton" style={{ display: "inline-block", width: 90 }}>#0000</span>}
+            <span style={{ color: "var(--text-muted)" }} aria-label="Receipt ID">
+              {address && orderId ? <ReceiptId orderKey={computeOrderKey(address, orderId)} /> : <span className="skeleton mono" style={{ display: "inline-block", width: 90 }} title="Your receipt ID appears once you connect your wallet">#0000-0000</span>}
             </span>
           </div>
           <p className="fine">{product.blurb}</p>

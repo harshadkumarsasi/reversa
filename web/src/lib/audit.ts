@@ -47,7 +47,17 @@ export class AuditLog {
   final(orderKey: string): Outcome | undefined {
     return this.decided.get(orderKey.toLowerCase());
   }
-  /** Remembers approved and denied decisions. "blocked" (a transient failure) stays retryable. */
+  /** The current state of a refund request for this order, for the receipt page. Public: no note, no addresses. */
+  status(orderKey: string): { decision: "approved" | "escalated" | "denied" | null; message: string } {
+    const o = this.decided.get(orderKey.toLowerCase());
+    if (!o || o.decision === "blocked") return { decision: null, message: "" };
+    return { decision: o.decision, message: o.message };
+  }
+  /** The owner settles an escalated request. Overrides the earlier (escalated) answer. */
+  resolve(orderKey: string, o: Outcome) {
+    this.decided.set(orderKey.toLowerCase(), o);
+  }
+  /** Remembers approved, escalated and denied decisions. "blocked" (a transient failure) stays retryable. */
   remember(orderKey: string, o: Outcome) {
     if (o.decision !== "blocked") this.decided.set(orderKey.toLowerCase(), o);
   }

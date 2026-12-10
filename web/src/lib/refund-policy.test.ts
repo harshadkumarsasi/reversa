@@ -35,6 +35,12 @@ describe("refund policy engine", () => {
     expect(decidePolicy(ctx({ order: { refunded: 100_000n } })).action).toBe("deny");
   });
 
+  it("a closed hold window is a plain denial (the owner cannot refund it either)", () => {
+    const d = decidePolicy(ctx({ now: 5000 }));
+    expect(d.action).toBe("deny");
+    expect("escalate" in d && d.escalate).toBeFalsy();
+  });
+
   it("denies after the hold window, and at the exact end of it", () => {
     expect(decidePolicy(ctx({ now: 1300 })).action).toBe("deny");
     expect(decidePolicy(ctx({ now: 1299 })).action).toBe("refund");
@@ -45,13 +51,15 @@ describe("refund policy engine", () => {
     expect(decidePolicy(ctx({ order: { payer: "0x0000000000000000000000000000000000000000" } }))).toMatchObject({ action: "deny", message: "We can't find that order." });
   });
 
-  it("denies and escalates when the amount is above the assistant's per-refund cap", () => {
-    expect(decidePolicy(ctx({ order: { amount: 250_000n } }))).toMatchObject({ action: "deny", escalate: true });
+  it("escalates, with the amount, when the amount is above the assistant's per-refund cap", () => {
+    expect(decidePolicy(ctx({ order: { amount: 250_000n } }))).toMatchObject({ action: "deny", escalate: true, amount: 250_000n });
     expect(decidePolicy(ctx({ order: { amount: 200_000n } })).action).toBe("refund"); // exactly the cap is fine
   });
 
   it("denies reasons it does not know, and 'other'", () => {
-    expect(decidePolicy(ctx({ reason: 0 }))).toMatchObject({ action: "deny", escalate: true });
+    const d = decidePolicy(ctx({ reason: 0 }));
+    expect(d.action).toBe("deny");
+    expect("escalate" in d && d.escalate).toBeFalsy(); // only "above the cap" is escalated
     expect(decidePolicy(ctx({ reason: 99 })).action).toBe("deny");
   });
 

@@ -7,7 +7,8 @@ import type { Hex } from "viem";
 import { useAccount, useReadContract } from "wagmi";
 import { useToast } from "@/components/Toast";
 import { useToken } from "@/components/useToken";
-import { money, orderLabel, short } from "@/lib/format";
+import { ReceiptId } from "@/components/ReceiptId";
+import { money, short } from "@/lib/format";
 import { isMatured, isOwnerWallet, toCsv, type Kpis, type LedgerOrder } from "@/lib/ledger";
 import { useNetwork } from "@/lib/network";
 import { reversaAbi, type OrderStatus } from "@/lib/reversa-abi";
@@ -199,8 +200,8 @@ function OrderRow({ o, when, ready, m, explorer }: { o: LedgerOrder; when?: numb
   return (
     <tr>
       <td>
-        <Link href={`/receipt/${o.orderKey}?b=${o.paidBlock}`} className="mono">
-          {orderLabel(o.orderId)}
+        <Link href={`/receipt/${o.orderKey}?b=${o.paidBlock}`} title={`Receipt ID ${o.orderKey}`}>
+          <ReceiptId orderKey={o.orderKey} />
         </Link>
       </td>
       <td>{when !== undefined ? new Date(when * 1000).toLocaleString() : "…"}</td>

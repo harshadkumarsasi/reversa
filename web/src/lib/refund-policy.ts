@@ -53,7 +53,14 @@ export interface PolicyContext {
 
 export type PolicyDecision =
   | { action: "refund"; amount: bigint; message: string }
-  | { action: "deny"; message: string; /** The shop owner should look at this one. */ escalate?: boolean };
+  | {
+      action: "deny";
+      message: string;
+      /** True when the shop owner can and should decide this one (it is only above what the assistant may send). */
+      escalate?: boolean;
+      /** The amount that would be refunded, set when escalating. */
+      amount?: bigint;
+    };
 
 const ZERO = /^0x0{40}$/;
 
@@ -67,18 +74,18 @@ export function decidePolicy(ctx: PolicyContext, policy = POLICY): PolicyDecisio
   const sym = ctx.symbol ?? "tUSD8";
   if (ZERO.test(order.payer)) return { action: "deny", message: "We can't find that order." };
   if (order.settled) return { action: "deny", message: "This order has already been completed and the shop has been paid, so it can no longer be refunded here." };
-  if (BigInt(ctx.now) >= order.releaseAt) return { action: "deny", message: "The hold window for this order has ended, so it can no longer be refunded automatically.", escalate: true };
+  if (BigInt(ctx.now) >= order.releaseAt) return { action: "deny", message: "The hold window for this order has ended, so it can no longer be refunded." };
   const remaining = order.amount - order.refunded;
   if (remaining <= 0n) return { action: "deny", message: "This order has already been refunded in full." };
 
   const allowed = policy.approveReasons.includes(ctx.reason);
   const mind = ctx.reason === policy.changedMindReason;
-  if (!allowed && !mind) return { action: "deny", message: "We couldn't match that reason to our policy. The shop owner will need to review it.", escalate: true };
+  if (!allowed && !mind) return { action: "deny", message: "We couldn't match that reason to our policy." };
   if (mind && !(order.amount < policy.changedMindUnder)) {
     return { action: "deny", message: `We can only refund a change of mind on orders under ${money(policy.changedMindUnder)} ${sym}. This order is ${money(order.amount)} ${sym}.` };
   }
   if (remaining > ctx.perRefundMax) {
-    return { action: "deny", message: `This refund of ${money(remaining)} ${sym} is more than our assistant can send on its own. The shop owner will review it.`, escalate: true };
+    return { action: "deny", message: `Sent to the shop owner for review. This refund of ${money(remaining)} ${sym} is more than our assistant can send on its own.`, escalate: true, amount: remaining };
   }
   return { action: "refund", amount: remaining, message: `Approved. We are returning ${money(remaining)} ${sym} to the wallet that paid.` };
 }

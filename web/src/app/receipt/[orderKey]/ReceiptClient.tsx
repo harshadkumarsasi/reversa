@@ -10,7 +10,8 @@ import { usePublicClient } from "wagmi";
 import { CheckIcon } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { useToken } from "@/components/useToken";
-import { clock, money, orderLabel, short } from "@/lib/format";
+import { ReceiptId } from "@/components/ReceiptId";
+import { clock, money, short } from "@/lib/format";
 import { useNetwork } from "@/lib/network";
 import { deriveReceipt, type PaidEvent, type ReceiptOrder, type RefundEvent, type SettledEvent } from "@/lib/receipt";
 import { RefundRequestForm } from "./RefundRequestForm";
@@ -230,7 +231,7 @@ export function ReceiptClient({ orderKey }: { orderKey: Hex }) {
             <span className={`status-pill ${view.tone}`}>
               <span className={`dot ${live ? "live" : ""}`} aria-hidden="true" /> {view.label}
             </span>
-            <span className="mono fine">{orderLabel(snap.orderId ?? orderKey)}</span>
+            <ReceiptId orderKey={orderKey} className="fine" />
           </div>
           <div className="receipt-amount num">
             {m(snap.order.amount)} <small>{token.symbol}</small>
@@ -270,8 +271,8 @@ export function ReceiptClient({ orderKey }: { orderKey: Hex }) {
         </dl>
       </section>
 
-      {(snap.status === "Held" || snap.status === "PartiallyRefunded") && view.remaining > 0 && (
-        <RefundRequestForm orderKey={orderKey} payer={snap.order.payer} onDecided={() => void q.refetch()} />
+      {(snap.status === "Held" || snap.status === "PartiallyRefunded") && (
+        <RefundRequestForm orderKey={orderKey} payer={snap.order.payer} windowOpen={view.remaining > 0} onDecided={() => void q.refetch()} />
       )}
 
       <section className="card stack" aria-label="Timeline">

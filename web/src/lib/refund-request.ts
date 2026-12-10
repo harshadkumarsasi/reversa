@@ -35,6 +35,11 @@ export function auditReadMessage(ts: number): string {
   return `Reversa decision log\nTime: ${ts}`;
 }
 
+/** The text the owner signs to decline an escalated request. (Approving needs no signature: the refund transaction itself proves it.) */
+export function reviewMessage(p: { orderKey: Hex; action: "decline"; ts: number }): string {
+  return ["Reversa review", `Order: ${p.orderKey.toLowerCase()}`, `Action: ${p.action}`, `Time: ${p.ts}`].join("\n");
+}
+
 export interface RefundRequest {
   orderKey: Hex;
   reason: number;

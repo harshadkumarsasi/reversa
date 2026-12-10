@@ -67,7 +67,7 @@ describe("CSV export", () => {
     const orders = buildLedger(paid, refunds, settles);
     const csv = toCsv(orders, new Map([[4n, 1_800_000_000]]));
     const lines = csv.trim().split("\r\n");
-    expect(lines[0]).toBe("order_key,order_id,payer,paid_at_utc,status,paid,refunded,settled_to_merchant,fee,paid_tx,refund_txs,settle_tx");
+    expect(lines[0]).toBe("receipt_id,receipt_short,order_id,payer,paid_at_utc,status,paid,refunded,settled_to_merchant,fee,paid_tx,refund_txs,settle_tx");
     expect(lines).toHaveLength(5);
     expect(lines[1]).toContain("Settled,0.1,0.04,0.0597,0.0003");
     expect(lines[1]).toContain("2027-01-15T08:00:00.000Z");

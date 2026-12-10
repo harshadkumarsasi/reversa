@@ -1,4 +1,5 @@
 import { formatUnits, type Address, type Hex } from "viem";
+import { receiptLabel } from "./format";
 import type { OrderStatus } from "./reversa-abi";
 
 /** The merchant's books, rebuilt from the contract's Paid, Refunded and Settled events. Pure functions, no network. */
@@ -117,7 +118,7 @@ export function csvCell(value: string): string {
   return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
-export const CSV_HEADER = ["order_key", "order_id", "payer", "paid_at_utc", "status", "paid", "refunded", "settled_to_merchant", "fee", "paid_tx", "refund_txs", "settle_tx"];
+export const CSV_HEADER = ["receipt_id", "receipt_short", "order_id", "payer", "paid_at_utc", "status", "paid", "refunded", "settled_to_merchant", "fee", "paid_tx", "refund_txs", "settle_tx"];
 
 /** Builds the export from the chain events. `blockTimes` maps a block number to its unix time, when known. */
 export function toCsv(orders: LedgerOrder[], blockTimes: Map<bigint, number>, decimals = 6): string {
@@ -126,6 +127,7 @@ export function toCsv(orders: LedgerOrder[], blockTimes: Map<bigint, number>, de
     const t = blockTimes.get(o.paidBlock);
     return [
       o.orderKey,
+      receiptLabel(o.orderKey),
       o.orderId,
       o.payer,
       t !== undefined ? new Date(t * 1000).toISOString() : "",

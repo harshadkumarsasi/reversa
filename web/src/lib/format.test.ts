@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, money, orderLabel, short } from "./format";
+import { clock, money, receiptLabel, short } from "./format";
 
 describe("format helpers", () => {
   it("formats money with at least two decimals", () => {
@@ -15,7 +15,7 @@ describe("format helpers", () => {
     expect(clock(-3)).toBe("0:00");
   });
   it("shortens ids", () => {
-    expect(orderLabel(`0x${"ab".repeat(32)}`)).toBe("#ABAB-ABAB");
+    expect(receiptLabel(`0x${"ab".repeat(32)}`)).toBe("#ABAB-ABAB");
     expect(short("0x1234567890abcdef")).toBe("0x1234…cdef");
     expect(short("0x12")).toBe("0x12");
   });

@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 
-export type ToastKind = "success" | "error" | "pending";
+export type ToastKind = "success" | "error" | "pending" | "warning";
 interface ToastItem {
   id: number;
   kind: ToastKind;
