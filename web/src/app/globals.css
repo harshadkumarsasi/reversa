@@ -172,7 +172,7 @@ input.field {
 
 /* ---------- storefront ---------- */
 .hero { display: grid; gap: var(--sp-5); padding: var(--sp-6) 0 var(--sp-2); }
-.hero h1 { max-width: 16ch; }
+.hero h1 { max-width: 20ch; }
 .hero .lede { max-width: 52ch; }
 .hero-badges { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 
