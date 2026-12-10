@@ -1,0 +1,115 @@
+{
+  "chainId": 44005,
+  "contract": "0x33648b39DB3Ed349d05337aeFFD40866DDD0f80D",
+  "generatedAt": "2026-12-10 12:56:05 UTC",
+  "attacks": [
+    {
+      "kind": "attack",
+      "id": "A1",
+      "attack": "Agent refunds above its per-refund limit (0.25 > 0.20)",
+      "expected": "PerRefundCapExceeded",
+      "tx": "0x0aa26f9947f9b5b14dcc3c68fed2e228cf24c4634a92c91e6d80a99cb6bc8b58",
+      "block": 5351199,
+      "status": "reverted",
+      "error": "PerRefundCapExceeded",
+      "matchesExpected": true,
+      "explorer": "https://explorer-test.qday.info/tx/0x0aa26f9947f9b5b14dcc3c68fed2e228cf24c4634a92c91e6d80a99cb6bc8b58"
+    },
+    {
+      "kind": "attack",
+      "id": "A2",
+      "attack": "A stranger wallet tries to refund an order",
+      "expected": "NotAuthorized",
+      "tx": "0x1c0f04c07d8722b1e48f7ddb71da47cfd118df8bc4e9170518be139e780923f8",
+      "block": 5351201,
+      "status": "reverted",
+      "error": "NotAuthorized",
+      "matchesExpected": true,
+      "explorer": "https://explorer-test.qday.info/tx/0x1c0f04c07d8722b1e48f7ddb71da47cfd118df8bc4e9170518be139e780923f8"
+    },
+    {
+      "kind": "attack",
+      "id": "A3",
+      "attack": "Agent refunds more than the customer paid (0.06 > 0.05)",
+      "expected": "RefundExceedsPaid",
+      "tx": "0xf03f5bf2433c12a8b0fb1a62603133bb5586a72aedeb98a6e7117d367edd55c9",
+      "block": 5351207,
+      "status": "reverted",
+      "error": "RefundExceedsPaid",
+      "matchesExpected": true,
+      "explorer": "https://explorer-test.qday.info/tx/0xf03f5bf2433c12a8b0fb1a62603133bb5586a72aedeb98a6e7117d367edd55c9"
+    },
+    {
+      "kind": "attack",
+      "id": "A4",
+      "attack": "Agent refunds the same order again after a full refund",
+      "expected": "RefundExceedsPaid",
+      "tx": "0x58f9d3ecc095ec23722bf8270175998c7767027a835acfeff87515ae2d401de6",
+      "block": 5351214,
+      "status": "reverted",
+      "error": "RefundExceedsPaid",
+      "matchesExpected": true,
+      "explorer": "https://explorer-test.qday.info/tx/0x58f9d3ecc095ec23722bf8270175998c7767027a835acfeff87515ae2d401de6"
+    },
+    {
+      "kind": "attack",
+      "id": "A5",
+      "attack": "Agent refunds a third 0.2 and passes its 0.5 daily budget",
+      "expected": "DailyBudgetExceeded",
+      "tx": "0x6d207a41f1d55e103c3e37672f71cdd46d9ad70b6e4935868a15021dd120af0a",
+      "block": 5351224,
+      "status": "reverted",
+      "error": "DailyBudgetExceeded",
+      "matchesExpected": true,
+      "explorer": "https://explorer-test.qday.info/tx/0x6d207a41f1d55e103c3e37672f71cdd46d9ad70b6e4935868a15021dd120af0a"
+    },
+    {
+      "kind": "attack",
+      "id": "A7",
+      "attack": "A stranger tries to settle before the window has ended",
+      "expected": "HoldWindowOpen",
+      "tx": "0x63d03f5256ae5e6416d6b1530807e58067799e2fddd44d00e8514774f65e09af",
+      "block": 5351231,
+      "status": "reverted",
+      "error": "HoldWindowOpen",
+      "matchesExpected": true,
+      "explorer": "https://explorer-test.qday.info/tx/0x63d03f5256ae5e6416d6b1530807e58067799e2fddd44d00e8514774f65e09af"
+    },
+    {
+      "kind": "attack",
+      "id": "A6",
+      "attack": "Agent refunds an order after its hold window has ended",
+      "expected": "HoldWindowClosed",
+      "tx": "0x3da977dacea1e2b6aa6eea1817d43ef37632ad1e4fc4c765f9d80f775323625a",
+      "block": 5351341,
+      "status": "reverted",
+      "error": "HoldWindowClosed",
+      "matchesExpected": true,
+      "explorer": "https://explorer-test.qday.info/tx/0x3da977dacea1e2b6aa6eea1817d43ef37632ad1e4fc4c765f9d80f775323625a"
+    },
+    {
+      "kind": "attack",
+      "id": "A8",
+      "attack": "Agent tries to claw back an order after it was settled",
+      "expected": "AlreadySettled",
+      "tx": "0xb316caece5b141ad07242d6836678d66c9937a4b51030cefe21a0bafec081a33",
+      "block": 5351351,
+      "status": "reverted",
+      "error": "AlreadySettled",
+      "matchesExpected": true,
+      "explorer": "https://explorer-test.qday.info/tx/0xb316caece5b141ad07242d6836678d66c9937a4b51030cefe21a0bafec081a33"
+    },
+    {
+      "kind": "attack",
+      "id": "A9",
+      "attack": "Revoked agent tries to refund",
+      "expected": "AgentNotSet",
+      "tx": "0x2bc0bf3b7e53233380c3a28b4be0a8786be555aa5e35f9217212b62b49e9b82c",
+      "block": 5351358,
+      "status": "reverted",
+      "error": "AgentNotSet",
+      "matchesExpected": true,
+      "explorer": "https://explorer-test.qday.info/tx/0x2bc0bf3b7e53233380c3a28b4be0a8786be555aa5e35f9217212b62b49e9b82c"
+    }
+  ]
+}
