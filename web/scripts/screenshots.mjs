@@ -47,7 +47,11 @@ for (const theme of THEMES) {
     for (const [name, path] of Object.entries(PAGES)) {
       if (only && !only.includes(name)) continue;
       const page = await ctx.newPage();
-      page.on("console", (m) => { if (["error", "warning"].includes(m.type())) messages.push(`${name}: ${m.type()}: ${m.text().slice(0, 160)}`); });
+      page.on("console", (m) => {
+        if (!["error", "warning"].includes(m.type())) return;
+        if (name === "notfound" && /404/.test(m.text())) return; // the browser logs the page's own 404 status; that is the point of this page
+        messages.push(`${name}: ${m.type()}: ${m.text().slice(0, 160)}`);
+      });
       page.on("pageerror", (e) => messages.push(`${name}: pageerror: ${String(e).slice(0, 160)}`));
       await page.goto(BASE + path, { waitUntil: "domcontentloaded" });
       await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
