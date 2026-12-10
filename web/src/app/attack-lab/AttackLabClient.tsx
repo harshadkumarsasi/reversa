@@ -143,7 +143,7 @@ function Containment() {
         <p>
           <strong>1. The refund function has no recipient.</strong> This is the function the agent calls, taken from the contract&apos;s ABI:
         </p>
-        <pre className="code" aria-label="refund function signature">
+        <pre className="code" aria-label="refund function signature" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           <code>function {signatureOf(refundItem)} external</code>
         </pre>
         <p className={`status-pill ${noRecipient ? "good" : "bad"}`} style={{ alignSelf: "flex-start" }}>

@@ -12,11 +12,16 @@ const jetbrains = JetBrains_Mono({ subsets: ["latin"], weight: ["400", "500"], v
 
 const description = "Pay in tUSD8 with protected refunds. Your money is held briefly, and a refund can only ever go back to you.";
 
+/** Where the site lives, so social-preview image links are absolute. Set NEXT_PUBLIC_SITE_URL, or Vercel's own variable is used. */
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim() || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3000");
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: { default: "Reversa: checkout with protected refunds", template: "%s · Reversa" },
   description,
   applicationName: "Reversa",
   openGraph: { title: "Reversa", description, siteName: "Reversa", type: "website" },
+  twitter: { card: "summary_large_image", title: "Reversa: checkout with protected refunds", description },
 };
 
 export const viewport: Viewport = { themeColor: "#0b6b5c", width: "device-width", initialScale: 1 };
