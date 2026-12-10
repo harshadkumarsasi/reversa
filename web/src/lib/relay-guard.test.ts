@@ -196,3 +196,29 @@ describe("idempotency (same order twice never means a second transaction)", () =
     expect(s.claim("sent")).toBe(false);
   });
 });
+
+import { MAX_SETTLE_BATCH, parseSettleRequest, settleBlocker } from "./relay-guard";
+
+describe("settle request and eligibility", () => {
+  const K = `0x${"ab".repeat(32)}`;
+  it("accepts one key or a list, lower-cases and de-duplicates", () => {
+    expect(parseSettleRequest({ orderKey: K })).toEqual({ ok: true, orderKeys: [K] });
+    expect(parseSettleRequest({ orderKeys: [K, K.toUpperCase().replace("0X", "0x")] })).toEqual({ ok: true, orderKeys: [K] });
+  });
+  it("refuses empty, malformed and oversized requests", () => {
+    expect(parseSettleRequest({}).ok).toBe(false);
+    expect(parseSettleRequest({ orderKeys: [] }).ok).toBe(false);
+    expect(parseSettleRequest({ orderKeys: ["0x12"] }).ok).toBe(false);
+    expect(parseSettleRequest({ orderKeys: Array.from({ length: MAX_SETTLE_BATCH + 1 }, (_, i) => `0x${String(i).padStart(64, "0")}`) }).ok).toBe(false);
+    expect(parseSettleRequest(null).ok).toBe(false);
+  });
+  const order = { payer: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", amount: 100_000n, refunded: 0n, releaseAt: 1000n, settled: false };
+  it("follows the contract's order of checks", () => {
+    expect(settleBlocker({ ...order, payer: "0x0000000000000000000000000000000000000000" }, 2000n)).toBe("OrderNotFound");
+    expect(settleBlocker({ ...order, settled: true }, 2000n)).toBe("AlreadySettled");
+    expect(settleBlocker(order, 999n)).toBe("HoldWindowOpen");
+    expect(settleBlocker({ ...order, refunded: 100_000n }, 2000n)).toBe("NothingToSettle");
+    expect(settleBlocker(order, 1000n)).toBeNull(); // matured at the exact second
+    expect(settleBlocker({ ...order, refunded: 40_000n }, 5000n)).toBeNull();
+  });
+});

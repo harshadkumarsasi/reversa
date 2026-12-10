@@ -19,7 +19,7 @@ export const REQUEST_MAX_AGE_SECONDS = 300;
 export function sanitizeNote(raw: unknown, max = NOTE_MAX): string {
   if (typeof raw !== "string") return "";
   // Collapse every kind of whitespace first, then drop invisible and control characters (including direction overrides).
-  return raw.replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, max);
+  return raw.replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
 /**

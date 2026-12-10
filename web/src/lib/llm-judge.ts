@@ -80,7 +80,7 @@ export type CreateMessage = (params: Anthropic.MessageCreateParamsNonStreaming) 
 
 export function cleanJustification(v: unknown, max = 240): string {
   if (typeof v !== "string") return "";
-  return v.replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, max);
+  return v.replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
 /** Reads the model's answer. Exactly one known tool call is a verdict; anything else is "no usable answer". */
