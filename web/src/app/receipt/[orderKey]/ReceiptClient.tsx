@@ -10,6 +10,7 @@ import { usePublicClient } from "wagmi";
 import { CheckIcon } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { useToken } from "@/components/useToken";
+import { Hash } from "@/components/Hash";
 import { ReceiptId } from "@/components/ReceiptId";
 import { clock, money, short } from "@/lib/format";
 import { useNetwork } from "@/lib/network";
@@ -246,7 +247,7 @@ export function ReceiptClient({ orderKey }: { orderKey: Hex }) {
           ) : null}
         </div>
         {canRelease && (
-          <div className="notice info">
+          <div className="notice warn">
             <strong>The hold window is over</strong>
             <span>Anyone can release the payment to the shop now. It costs you nothing.</span>
             <button type="button" className="btn small" style={{ alignSelf: "flex-start", marginTop: 8 }} onClick={releaseFunds} disabled={releasing} aria-busy={releasing}>
@@ -296,7 +297,7 @@ export function ReceiptClient({ orderKey }: { orderKey: Hex }) {
                 <p className="tl-detail">{it.detail}</p>
                 {it.hash && (
                   <div className="tl-links">
-                    <span className="mono">{short(it.hash, 8, 6)}</span>
+                    <Hash value={it.hash} label="transaction hash" />
                     {net.hasExplorer && (
                       <a href={txUrl(it.hash)} target="_blank" rel="noreferrer">
                         View on explorer<span className="sr-only"> (opens in a new tab)</span>
@@ -320,11 +321,11 @@ export function ReceiptClient({ orderKey }: { orderKey: Hex }) {
         <h2>Details</h2>
         <dl className="kv">
           <dt>Paid by</dt>
-          <dd className="mono">{net.hasExplorer ? <a href={addressUrl(snap.order.payer)} target="_blank" rel="noreferrer">{short(snap.order.payer, 8, 6)}</a> : short(snap.order.payer, 8, 6)}</dd>
+          <dd><Hash value={snap.order.payer} label="payer address" /></dd>
           <dt>Receipt ID</dt>
-          <dd className="mono">{short(orderKey, 10, 8)}</dd>
+          <dd><Hash value={orderKey} label="receipt ID" head={10} tail={8} /></dd>
           <dt>Contract</dt>
-          <dd className="mono">{net.hasExplorer ? <a href={addressUrl(net.reversa)} target="_blank" rel="noreferrer">{short(net.reversa, 8, 6)}</a> : short(net.reversa, 8, 6)}</dd>
+          <dd><Hash value={net.reversa} label="contract address" /></dd>
           <dt>Network</dt>
           <dd>{net.chain.name}</dd>
         </dl>

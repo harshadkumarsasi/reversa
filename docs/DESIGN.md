@@ -24,3 +24,23 @@ Measured from the token values:
 | good, warn, bad, info text on their tinted backgrounds | 5.3 / 6.2 / 5.7 / 5.9 |
 | toast text on toast background | 13.0 |
 | focus ring on surface (non-text, needs 3:1) | 4.5 |
+
+## Dark theme
+
+Light and dark are two sets of the same tokens in `web/src/app/globals.css`. The theme follows the visitor's system setting until they press the sun/moon button in the top bar; that choice is saved in `localStorage` (inside try/catch, so the site works with storage blocked) and a small inline script sets it before first paint, so there is no flash.
+
+Dark is designed, not inverted: three layers of surface (page, card, raised), softer borders, an inset colour for form fields, and a slightly desaturated green accent (`#23a18a` fills, `#5ccfb5` for accent text). Status colours keep their meaning in both themes: green (held, approved, blocked), amber (ready to release, escalated), blue (refunded), red (denied), grey (settled).
+
+`web/src/lib/tokens.test.ts` reads the stylesheet and fails if: dark misses a colour light has; the "system dark, nothing chosen" fallback differs from the dark block; any listed text pair drops below 4.5:1 in either theme; the focus ring drops below 3:1; the four status colours blur together; or a colour literal appears outside the token blocks (components use `var(--token)` only).
+
+Dark contrast, measured from the tokens (all at least 4.5:1):
+
+| Pair | Ratio |
+|---|---:|
+| text on card / page / raised | 15.3 / 16.6 / 13.7 |
+| muted text on card / page | 7.6 / 8.2 |
+| faint text on card | 6.0 |
+| accent text on card | 9.4 |
+| button text on accent | 5.3 |
+| green / amber / red / blue text on their tinted backgrounds | 8.9 / 8.9 / 7.8 / 7.8 |
+| toast text on toast | 12.0 |

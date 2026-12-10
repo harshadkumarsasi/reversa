@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useMemo } from "react";
 import { parseEventLogs, type Address, type Hex, type PublicClient } from "viem";
 import { useAccount, usePublicClient, useReadContract, useReadContracts } from "wagmi";
+import { Hash } from "@/components/Hash";
 import { ReceiptId } from "@/components/ReceiptId";
 import { useToken } from "@/components/useToken";
 import { describeAgent, gaugeShares, type AgentRaw } from "@/lib/agent";
@@ -99,14 +100,8 @@ function Containment() {
       <>
         <dl className="kv">
           <dt>Agent</dt>
-          <dd className="mono">
-            {net.hasExplorer ? (
-              <a href={addressUrl(raw.agent)} target="_blank" rel="noreferrer">
-                {raw.agent}
-              </a>
-            ) : (
-              raw.agent
-            )}{" "}
+          <dd>
+            <Hash value={raw.agent} label="agent address" head={10} tail={8} />{" "}
             <span className={`status-pill ${v.state === "Active" ? "good" : "neutral"}`}>{v.state}</span>
           </dd>
           <dt>Per refund, at most</dt>
@@ -354,8 +349,8 @@ function Recorded({ evidence }: { evidence: EvidenceRow[] }) {
               {evidence.map((e) => (
                 <tr key={e.id + e.tx}>
                   <td className="wrap">{e.attack}</td>
-                  <td className="mono" title={e.tx}>
-                    {short(e.tx, 10, 8)}
+                  <td>
+                    <Hash value={e.tx} label="transaction hash" head={10} tail={8} />
                   </td>
                   <td>
                     <span className={`status-pill ${e.status === "reverted" ? "good" : "neutral"}`}>{e.status}</span>
@@ -426,17 +421,17 @@ function WhereRefundsGo() {
         <>
           <dl className="kv">
             <dt>Sent by</dt>
-            <dd className="mono">{d.from} <span className="fine">(whoever sends it)</span></dd>
+            <dd><Hash value={d.from} label="sender address" head={10} tail={8} /> <span className="fine">(whoever sends it)</span></dd>
             <dt>Refunded event</dt>
             <dd>
-              {money(d.refunded.amount ?? 0n, token.decimals)} {token.symbol} to payer <span className="mono">{d.refunded.payer}</span>
+              {money(d.refunded.amount ?? 0n, token.decimals)} {token.symbol} to payer <Hash value={d.refunded.payer ?? ""} label="payer address" head={10} tail={8} />
             </dd>
             <dt>tUSD8 Transfer</dt>
             <dd>
-              {money(d.transfer.value ?? 0n, token.decimals)} {token.symbol} to <span className="mono">{d.transfer.to}</span>
+              {money(d.transfer.value ?? 0n, token.decimals)} {token.symbol} to <Hash value={d.transfer.to ?? ""} label="recipient address" head={10} tail={8} />
             </dd>
             <dt>The order&apos;s payer</dt>
-            <dd className="mono">{d.orderPayer}</dd>
+            <dd><Hash value={d.orderPayer} label="payer address" head={10} tail={8} /></dd>
           </dl>
           <p className={`status-pill ${same ? "good" : "bad"}`} style={{ alignSelf: "flex-start" }}>
             {same ? "✓ The token transfer went to the order's payer, not to the sender" : "✗ The transfer did not go to the payer"}

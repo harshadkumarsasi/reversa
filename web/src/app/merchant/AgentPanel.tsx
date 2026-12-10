@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useAccount, useConfig, useReadContracts } from "wagmi";
 import { simulateContract, waitForTransactionReceipt, writeContract } from "wagmi/actions";
+import { Hash } from "@/components/Hash";
 import { useToast } from "@/components/Toast";
 import { useToken } from "@/components/useToken";
 import { describeAgent, gaugeShares, type AgentRaw } from "@/lib/agent";
@@ -116,7 +117,7 @@ export function AgentPanel({ isOwner }: { isOwner: boolean }) {
         <>
           <dl className="kv">
             <dt>Agent address</dt>
-            <dd className="mono">{raw.agent}</dd>
+            <dd><Hash value={raw.agent} label="agent address" head={6} tail={4} /></dd>
             <dt>Permission ends</dt>
             <dd>{new Date(Number(raw.expiry) * 1000).toLocaleString()}</dd>
             <dt>Per refund, at most</dt>

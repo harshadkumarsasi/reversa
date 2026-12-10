@@ -142,7 +142,7 @@ export function deriveReceipt(i: ReceiptInput): ReceiptView {
   let explanation: string;
   switch (status) {
     case "Settled":
-      tone = "good";
+      tone = "neutral"; // finished and quiet: green means "held and safe", blue means "refunded", grey means "done"
       label = "Completed";
       explanation = order.refunded > 0n ? `The shop has been paid ${m(i.settled?.toMerchant ?? net)} after a partial refund of ${m(order.refunded)}.` : "The hold window ended and the shop has been paid. This order is complete.";
       break;
