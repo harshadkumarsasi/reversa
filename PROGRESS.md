@@ -107,6 +107,14 @@
 - The script's agent and relayer keys appear in the `cast` process's argument list for a few seconds per transaction (cast has no environment form for a raw key). Use testnet-only keys on your own machine.
 - The review queue and decision log are in server memory (see stage 3B limitations). Wallet pop-ups (refund-request signature, decision-log signature, Approve, Decline, Revoke) were not run by me in a browser.
 
+### Attack Lab polish and the keystore fix
+- **Keystore fix** (`script/evidence/keystore-lib.sh`, 38 shell checks in `make test-scripts`, part of `make check`): the password went to `cast` through a pipe that can be read only once; it now goes through a private short-lived file (mode 600 in a mode-700 directory, overwritten and deleted after each command), with a fallback to `cast`'s own prompt, and `cast`'s real error is shown.
+- **Evidence generated**: you ran `script/evidence/attacks.sh`: `docs/evidence/attacks.json` and `docs/EVIDENCE.md` hold 9 attacks (A1 to A9), each reverted with exactly the expected error.
+- **Live checks**: stranger, above the per-refund limit and more than paid use only an order still inside its hold window; with none, the card says "No live held order right now. See the recorded attacks above for the real error." The settled-order results stay on the three cards that are about settled, matured or refunded orders.
+- **Page order**: why a stolen key is contained, recorded on-chain proof, live checks, where refunds go.
+- **Try it yourself**: shown only to a connected wallet on this network with at least 0.05 tUSD8; links to the 0.05 sticker pack (the shop's 0.05 item) and explains it creates a live held order for 5 minutes.
+- 187 web tests; `make check` green.
+
 ## Gas (real tUSD8 on an Aevum fork, `--isolate`, successful calls)
 
 Execution gas from the call trace. A real transaction adds a base cost of about 21,000 plus calldata.
