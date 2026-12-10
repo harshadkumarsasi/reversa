@@ -15,7 +15,7 @@ their own LICENSE files, and the JavaScript packages are installed from npm.
 
 | Package | Version | License | Used in |
 |---|---|---|---|
-| next | 16.4.3 | MIT | web |
+| next | 16.5.1 | MIT | web |
 | react, react-dom | 19.2.0 | MIT | web |
 | @rainbow-me/rainbowkit | 2.2.11 | MIT | web |
 | wagmi | 2.19.5 | MIT | web |
