@@ -25,7 +25,7 @@ const reasonLabel = (c: number) => REQUEST_REASONS.find((r) => r.code === c)?.la
  * Owner-only. Two things in one place, from one signed read of the server's decision log:
  *  - the review queue: escalated requests, with Approve (a refund sent from THIS browser's owner wallet) and Decline;
  *  - the decision log: Approved (green), Escalated (amber), Denied (red).
- * The log holds customers' notes, shown as plain text. It is in the server's memory only; refunds are permanent on chain.
+ * The log holds customers' notes, shown as plain text. It is kept in shared storage for 30 days; refunds are permanent on chain.
  */
 export function AuditPanel() {
   const { net } = useNetwork();
@@ -207,7 +207,7 @@ export function AuditPanel() {
             {entries ? "Refresh" : "Load decision log"}
           </button>
         </div>
-        <p className="fine">Every request the refund assistant handled, with who decided and why. Customer notes are shown as plain text. This log is kept in the server&apos;s memory only; the refunds themselves are permanent on chain.</p>
+        <p className="fine">Every request the refund assistant handled, with who decided and why. Customer notes are shown as plain text. The log is kept for 30 days; the refunds themselves are permanent on chain.</p>
         {entries && !unavailable && entries.length === 0 && (
           <div className="empty">
             <h2>No decisions yet</h2>

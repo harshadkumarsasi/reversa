@@ -296,8 +296,8 @@ relayer → payWithAuthorization(...) → Checkout
               <li>Skips orders already paid or already being submitted, and simulates before sending.</li>
               <li>Refuses anvil&apos;s public keys on a real network, caps the signature window at 1 hour, rate-limits per IP and per payer, and stops at a daily cap.</li>
               <li>
-                <strong>The limits live in memory.</strong> Fine for <code>next start</code> on one server; on serverless hosts move them to a shared
-                store (Redis, your database). Set <code>TRUSTED_IP_HEADER</code> to your host&apos;s client-IP header.
+                <strong>Keep the limits in shared storage.</strong> In memory they are fine for <code>next start</code> on one server; on serverless hosts use a shared
+                store (Reversa uses Upstash Redis). Set <code>TRUSTED_IP_HEADER</code> to your host&apos;s client-IP header.
               </li>
             </ul>
             <div className="notice warn">

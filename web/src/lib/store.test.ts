@@ -77,7 +77,9 @@ describe.each(makers)("%s", (_name, make) => {
 
   it("refuses values that are not JSON-safe (a bigint), the same way on both", async () => {
     const { store } = make(Date.now);
+    vi.spyOn(console, "error").mockImplementation(() => {}); // the Redis store logs the failure class
     await expect(store.set("k", { amount: 1n })).rejects.toThrow();
+    vi.restoreAllMocks();
   });
 });
 

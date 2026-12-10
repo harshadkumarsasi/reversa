@@ -26,8 +26,8 @@ interface Reply {
  *   green  = approved and sent,
  *   amber  = sent to the shop owner for review (the assistant is not allowed to send it; this is NOT a refusal),
  *   red    = not approved.
- * The state is read back from the server (GET /api/agent/status) so it survives a reload. That log is in memory only
- * (docs/DEPLOY.md section 5): after a server restart the form can reappear, and the chain stays the source of truth.
+ * The state is read back from the server (GET /api/agent/status) so it survives a reload. It comes from the shared decision log
+ * (Upstash Redis, 30 days); if that storage is unavailable the form simply shows again, and the chain stays the source of truth.
  * The money can only go back to the wallet that paid; nothing typed here chooses an address or an amount.
  */
 export function RefundRequestForm({ orderKey, payer, windowOpen, onDecided }: { orderKey: Hex; payer: string; windowOpen: boolean; onDecided: () => void }) {

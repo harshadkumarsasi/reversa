@@ -27,7 +27,7 @@ vi.mock("@/lib/relayer-server", async () => {
 import { auditLog } from "@/lib/audit";
 import { MemoryStore, setStoreForTests, type Store } from "@/lib/store";
 import { failingStore } from "@/lib/store-test-utils";
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 const now = () => Math.floor(Date.now() / 1000);
 let n = 0;
@@ -116,5 +116,12 @@ describe("when the shared storage is down", () => {
     expect((await res.json()).decision).toBe("approved");
     expect(m.wallet.writeContract).toHaveBeenCalledTimes(1);
     vi.restoreAllMocks();
+  });
+});
+
+describe("GET /api/agent", () => {
+  it("reports which storage is active, as a word and nothing else (memory here, redis on Vercel)", async () => {
+    const body = await (await GET()).json();
+    expect(body).toEqual({ enabled: true, claude: false, store: "memory" });
   });
 });

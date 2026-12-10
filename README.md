@@ -101,6 +101,7 @@ Copy `web/.env.example` to `web/.env.local` and fill it in. Never commit the fil
 | `AGENT_PRIVATE_KEY` | **secret** | The refund agent's key. Its address must be the on-chain agent. Needs a little tQDAY |
 | `ANTHROPIC_API_KEY` | **secret**, optional | If set, Claude can *veto* refunds. If empty, the rules engine decides alone |
 | `ANTHROPIC_MODEL` | optional | Claude model for the veto. Default `claude-opus-5-5` |
+| `KV_REST_API_URL` + `KV_REST_API_TOKEN` (or `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`) | **secret** | Upstash Redis for shared server state. Vercel adds these when you connect Upstash. Without them the app uses memory (local development only) |
 | `RELAYER_DAILY_TX_LIMIT`, `AGENT_DAILY_TX_LIMIT` | optional | Daily caps on relayer and agent transactions (defaults 100 and 50) |
 | `TRUSTED_IP_HEADER` | optional | The header your host sets for the real client IP (Vercel: `x-vercel-forwarded-for`) |
 
@@ -117,7 +118,7 @@ Read [SPEC.md section 12](SPEC.md#12-audit-outcome-and-threat-model) and [docs/A
 - **The contract does not know prices.** The app checks the amount against its server-side price list before sponsoring a payment.
 - **tUSD8 is upgradeable and can blacklist addresses.** A blacklisted payer cannot be refunded on-chain; a blacklisted payout address blocks `settle` until the owner changes it.
 - **The owner is immutable** (set at deploy). The owner key is the most valuable key in the system; use a hardware wallet. Roadmap: multisig and two-step transfer.
-- **Server limits are in memory only** (rate limits, daily caps, the refund decision log, the "one answer per order" memory). On serverless hosts each instance has its own copy; a cold start wipes them. The chain still blocks double payment and enforces every budget. See `docs/DEPLOY.md`, section 5.
+- **Server state needs Redis on Vercel.** Rate limits, daily caps, idempotency, the refund decision log, the review queue and the "one answer per order" guard live in Upstash Redis (30-day decisions, 24-hour idempotency, atomic guards, namespaced by chain and contract). If the storage is down, anything that moves money fails closed (503, nothing sent). Without Redis configured the app falls back to memory and warns, which is fine locally but not shared between serverless instances. See `docs/DEPLOY.md`, step 3.
 - **Claude is a veto, never an approver.** It sees the customer's note as untrusted text, has two tools that take no address and no amount, and can only turn a "yes" into a "no".
 - Testnet only. Test tokens have no value.
 

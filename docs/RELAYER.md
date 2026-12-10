@@ -20,21 +20,22 @@
 
 The relayer is switched off if its key is one of anvil's public keys and the network is not a local one.
 
-## The in-memory limitation (read before deploying)
+## Where the limits are kept
 
-The rate limits (1, 5), the daily cap (7) and the "already submitted" memory (6) are kept in the memory of
-**one server process**.
+The rate limits (1, 5), the daily cap (7) and the "already submitted" memory (6) are kept in the **shared store**
+(`web/src/lib/store.ts`): Upstash Redis when it is configured (Vercel), in this process's memory otherwise (local development and tests).
+Every guard is atomic (Redis `SET NX` and `INCR`), so two parallel requests cannot both get through, and the cap is reserved
+**before** a transaction is sent. Keys are namespaced by chain id and contract address, idempotency keys live 24 hours, and rate-limit
+keys are hashes (no raw IP addresses are stored).
 
-- `next start` on one server: they behave as described.
-- Serverless hosts (Vercel, Netlify and similar): every instance has its **own** copy, and a cold start wipes it. An attacker can
-  therefore get more than the stated number of requests through, and the daily cap can be exceeded.
+**If the storage is down, the relayer fails closed:** it answers 503 ("Nothing was sent") and sends nothing, instead of going ahead without its guards.
 
-What still holds on any host, because it is enforced on chain or before sending:
+Without Redis (for example a local `next start`) the same code runs against memory, with one warning in the server log in production,
+and then each instance has its own copy. Set up Upstash before deploying: `docs/DEPLOY.md` section 3.
+
+What also holds on any host, because it is enforced on chain or before sending:
 
 - A customer cannot be charged twice for the same order. The contract rejects a second payment for the same order key, and
-  the relayer checks the chain before sending (so a cold start does not cause a second payment).
+  the relayer checks the chain before sending.
 - Only the exact price is sponsored, only our own function is called, and every send is simulated first.
-- The worst case of the weaker limits is that the relayer wallet is spent faster. Keep only a small amount of tQDAY in it.
-
-**Before real use:** move the three in-memory stores to a shared store (Redis, Upstash, or a database table) and keep the
-relayer wallet small. This is not done yet.
+- Keep only a small amount of tQDAY in the relayer wallet.

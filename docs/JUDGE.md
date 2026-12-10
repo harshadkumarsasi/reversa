@@ -54,7 +54,7 @@ Key on-chain facts (all read back from the chain, see [DEPLOYMENTS.md](DEPLOYMEN
 | [DEPLOYMENTS.md](DEPLOYMENTS.md) | Addresses, tx hashes, settings, deployed commit (checked against the deploy tx bytecode) |
 | [EVIDENCE.md](EVIDENCE.md) | Attacks sent on-chain with decoded revert reasons (after running the script) |
 | [DEPLOY.md](DEPLOY.md) | Step-by-step Vercel deploy, public vs secret variables, a live-site checklist |
-| [RELAYER.md](RELAYER.md) | What the relayer checks, and its in-memory limitation |
+| [RELAYER.md](RELAYER.md) | What the relayer checks, and where its limits are kept (Upstash Redis, fail closed) |
 | [DESIGN.md](DESIGN.md) | The design system and contrast table |
 | [../PROGRESS.md](../PROGRESS.md) | What was built per stage, what was verified and how, known limitations, gas table |
 
@@ -91,4 +91,4 @@ Key on-chain facts (all read back from the chain, see [DEPLOYMENTS.md](DEPLOYMEN
 - **Attacks are demonstrated, not claimed:** live in `/attack-lab`, and on-chain in [EVIDENCE.md](EVIDENCE.md).
 - **Keys:** deploy keys live in Foundry's encrypted keystore; server keys are read from `process.env` only and never logged; the owner key is never on a server; `.env` files are git-ignored and the history was scanned for secrets before each push; the relayer and agent refuse anvil's public keys on a real network.
 - **The AI cannot move money by being persuaded:** a customer's note never reaches any code path that chooses an address or an amount (tested), and Claude can only veto.
-- **Known limits, stated:** in-memory server limits on serverless hosts ([DEPLOY.md](DEPLOY.md) section 5), tUSD8 is an upgradeable token with a blacklist, the owner key is immutable.
+- **Known limits, stated:** server state needs Upstash Redis on Vercel, and anything that moves money fails closed if it is down ([DEPLOY.md](DEPLOY.md) step 3), tUSD8 is an upgradeable token with a blacklist, the owner key is immutable.

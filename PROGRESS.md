@@ -65,7 +65,7 @@
 - **Limits of this check:** the wallet pop-up path (MetaMask signing the typed data from the page) has not been run by me. The first real wallet run on Aevum is the item below.
 
 ### Stage 3A known limitations
-- **Relayer limits are in memory only** (rate limits, daily cap, idempotency memory). On serverless hosts each instance has its own copy and a cold start wipes it. The chain still blocks double payment and every send is simulated first. Move to a shared store before real use (`docs/RELAYER.md`).
+- ~~Relayer limits are in memory only~~ Fixed: they are now in the shared store (Upstash Redis on Vercel), see "Shared server state" below.
 - **Nothing calls `settle` yet.** After the hold window a Held order shows "Ready to release". Someone has to call `Reversa.settle(orderKey)` (anyone may). The web app has no button for it.
 - The receipt's first load scans for the `Paid` event from the deploy block (or from `?b=<block>` in the link the checkout gives you). Fine now, a few requests; a busy contract would want an indexer.
 - `next build` printed a security advisory for the pinned Next.js 16.4.3. Not upgraded (not asked for); decide before any public deploy.
@@ -83,8 +83,8 @@
 - **Not run by me:** the wallet pop-ups in a browser (pay signature, refund-request signature, decision-log signature, Revoke), and the live Claude call (no `ANTHROPIC_API_KEY` available to me; the Claude path is tested with a fake client).
 
 ### Stage 3B known limitations
-- **In-memory only**: rate limits, daily caps, idempotency, the one-final-decision-per-order memory and the decision log. On Vercel each instance has its own copy, so the dashboard log can be empty after a cold start (`docs/DEPLOY.md` section 5). The contract's budgets and the on-chain refunds are what really bound the money.
-- A denied refund request is final for that order in memory. A customer who picked the wrong reason cannot retry (until a cold start); the owner can refund directly.
+- ~~In-memory only~~ Fixed: rate limits, daily caps, idempotency, the decisions and the decision log are in the shared store (see "Shared server state"). The contract's budgets and the on-chain refunds are still what really bound the money.
+- A denied refund request is final for that order (kept 30 days). A customer who picked the wrong reason cannot retry; the owner can refund directly.
 - The agent wallet needs a little tQDAY for gas, as does the relayer.
 - The decision log and the dashboard rely on the browser wallet; smart-contract wallets cannot sign these messages (EOAs only).
 
@@ -123,6 +123,15 @@
 - **Checked visually** with `web/scripts/screenshots.mjs` (playwright-core on the installed Brave, output in the git-ignored `web/.screenshots/`): shop, checkout, receipts (Held, Ready to release, Partly refunded, Refunded, Settled, escalated), merchant (read-only), Attack Lab, /dev, /dev/docs, 404, the open phone menu, at 390 and 1280px (768px for three pages) in light and dark. Receipt states were built on a local anvil fork with the real contract (public test keys, nothing on Aevum). A production build against Aevum testnet: no console problems, no sideways overflow, on all of those pages in both themes at 390 and 1280px.
 - **Tests**: 243 web tests (56 new): theme logic, toggle and hydration, nav, footer, and a design-token test (dark completeness, AA contrast in both themes, distinct status colours, no colour literals outside the token blocks).
 - **Not checked** (need a wallet or a live order I could not create): the wallet pop-ups; the owner-only views (Revoke dialog, review queue, decision log, Release matured) and the not-the-payer and declined receipt states; the wallet-connect modal in dark mode (its palettes are set but I did not open it); toasts in both themes (the colours pass the contrast test, I did not see one on screen). The generated social preview image is one fixed brand design for both themes.
+
+### Shared server state, receipt balance, setup wording (deadline day)
+- **Shared storage** (`web/src/lib/store.ts`): one small `Store` interface (get, set, setIfAbsent, del, push, list, incr, all with TTL) with Upstash Redis (`@upstash/redis`, either `KV_REST_API_*` or `UPSTASH_REDIS_REST_*` variables) and an in-memory fallback for local dev and tests (one production warning). Moved onto it: the rate limiter, the relayer and agent daily caps, payment/release idempotency, the decision log (also the review queue), and the per-order decisions, plus a new atomic "being decided now" claim. Keys are `reversa:<chain>:<contract>:...` (a redeploy starts clean); decisions and the log 30 days (log capped at 200), idempotency 24h; rate-limit keys are hashes (no raw IPs); no secrets are stored.
+- **Atomic and fail closed**: SET NX for idempotency and the claim, INCR for limits and caps, and the caps are reserved BEFORE sending. If the storage is down, `/api/relay`, `/api/settle`, `/api/agent` and `/api/agent/review` answer 503 ("Nothing was sent") and send nothing. A storage failure AFTER a refund was sent still reports the real outcome. The read-only status and decision-log reads fail open and flag `unavailable` (the dashboard says so). `GET /api/agent` now includes `store: "redis" | "memory"`.
+- **Not moved**: nothing server-side was left in memory. Per-visitor caches in the browser (event scans, ledger) are not server state and stay as they are.
+- **Receipt**: after a refund, the paying wallet sees "Your balance is now X tUSD8" (same balance helper as the checkout) and an "Add tUSD8 to wallet" button (the setup page's action).
+- **Setup page**: the Gas (tQDAY) row is neutral ("Not needed for checkout (payments are gasless). Only needed for the standard method.") and is not counted as an item to fix.
+- **Tests**: 310 web tests. One behavioural suite runs against both stores, with atomic concurrency (50 parallel claims, 100 parallel increments), namespacing, env selection, failure handling, route-level fail-closed and fail-open, and parallel requests that cannot both approve one refund.
+- **Not checked by me**: against a real Upstash database (the Redis path is tested with a fake client that mimics Upstash; I did not connect to one), and the receipt balance with a real wallet.
 
 ## Gas (real tUSD8 on an Aevum fork, `--isolate`, successful calls)
 

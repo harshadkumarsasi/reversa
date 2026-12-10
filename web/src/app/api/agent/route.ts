@@ -9,6 +9,7 @@ import { makeClaudeJudge } from "@/lib/llm-judge";
 import { parseRefundRequest, refundRequestMessage } from "@/lib/refund-request";
 import { clientIp, limiter } from "@/lib/relayer-server";
 import { failClosed } from "@/lib/store-guard";
+import { getStore } from "@/lib/store";
 import { reversaAbi } from "@/lib/reversa-abi";
 
 /**
@@ -35,7 +36,8 @@ const PER_ORDER_PER_MINUTE = 4;
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 export async function GET() {
-  return NextResponse.json({ enabled: Boolean(agentAccount() && defaultNetwork.reversa), claude: Boolean(process.env.ANTHROPIC_API_KEY?.trim()) });
+  // `store` says which storage is active ("redis" = shared, "memory" = this instance only). A word, never a value.
+  return NextResponse.json({ enabled: Boolean(agentAccount() && defaultNetwork.reversa), claude: Boolean(process.env.ANTHROPIC_API_KEY?.trim()), store: getStore().kind });
 }
 
 function publicOutcome(o: Outcome, existing = false) {
