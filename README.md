@@ -307,3 +307,14 @@ The organizers confirmed that boilerplate, scaffolding and templates are allowed
 ---
 
 MIT licensed, © 2026 PQA Labs. See [LICENSE](LICENSE). Third-party licenses are listed in [NOTICE.md](NOTICE.md).
+
+## Flow: refund above the agent's cap (escalation)
+
+1. A customer pays (gasless) and later asks for a refund on the receipt page.
+2. The refund assistant (a rules engine, optionally vetoed by Claude) decides. If the refund is above the agent's per-refund cap
+   (0.20 tUSD8), or the agent's budget is used up, it does not refuse: it **escalates**. The customer sees an amber
+   "Sent to the shop owner for review".
+3. The owner opens `/merchant`, finds the request in the **Review queue**, and presses **Approve refund**. The refund is sent from
+   the owner's own wallet, and it can only go back to the customer who paid. Or presses **Decline**.
+4. The receipt, the orders table and the decision log update. See `docs/DEMO_SCRIPT.md`.
+
