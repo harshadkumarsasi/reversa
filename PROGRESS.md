@@ -70,6 +70,24 @@
 - The receipt's first load scans for the `Paid` event from the deploy block (or from `?b=<block>` in the link the checkout gives you). Fine now, a few requests; a busy contract would want an indexer.
 - `next build` printed a security advisory for the pinned Next.js 16.4.3. Not upgraded (not asked for); decide before any public deploy.
 
+### Stage 3B: release, merchant dashboard, refund assistant
+- **Next.js upgraded** 16.4.3 to 16.5.1 (latest 16.x) with the normal package manager. `make check` and `next build` stayed green; no revert needed. The build no longer prints the security advisory.
+- **`/api/settle`** (+ "Release funds" on the receipt when the status is Ready to release): the relayer sends only `Reversa.settle(orderKey)` for matured orders (checked against chain time), simulated first, legacy tx, idempotent per order, rate limited per IP and per order, in the shared daily cap with payments. Up to 10 orders per request. Shared relayer code moved to `lib/relayer-server.ts`.
+- **`/merchant`**: read-only for everyone; write controls only for the contract's `owner()` (`0xc72C…1301`). KPIs (gross, refunded, net pending, settled, fees) and the orders table are rebuilt from Paid/Refunded/Settled events with `getLogsChunked` from the deploy block (later polls read only new blocks). "Release matured" bulk action, CSV export from the same events (formula-escaped).
+- **Agent panel**: address, Active/Expired/Revoked, expiry, per-refund max, daily and lifetime budgets with what is left, `agentBudgetRemaining`, a gauge, the "worst case if the key is stolen" line, and a Revoke button (owner only, confirmation dialog, `revokeAgent()` from the owner wallet).
+- **Refund requests**: "Request a refund" on the receipt (reason list, optional 300 character note, only while the hold window is open). **The paying wallet signs the request** (a free message signature) so nobody else can ask for it; this was added for safety and is not in the original brief.
+- **`/api/agent`**: signed by the payer, then the written rules (`lib/refund-policy.ts` is the one file the merchant edits), then an optional Claude veto, then `previewRefund` must be 0, then `Reversa.refund(orderKey, amount, reason)` from the agent key (process.env only, never logged). Claude is used only if `ANTHROPIC_API_KEY` is set: two tools (`issue_refund`, `deny_refund`), neither takes an address or an amount, and it can turn a yes into a no but never a no into a yes. The note goes only to Claude (fenced as untrusted) and the audit log. One final decision per order. Every decision is logged and shown to the owner on the dashboard (signature-checked read).
+- **Tests**: 129 web tests (73 new) plus 93 + 6 contract tests; `make check` green. Planted bugs (skip the preview gate, let the judge override the rules) were caught.
+- **Docs**: `docs/DEPLOY.md` (Vercel, nothing deployed), `docs/DEPLOYMENTS.md` has the first order lifecycle evidence (paid, 0.04 refunded, settled 0.0597 + 0.0003 fee), checked against the chain.
+- **Checked on a local fork** (anvil keys, local only): `/api/settle` too early, matured, twice at once; `/api/agent` approving a change-of-mind on 0.05 (a note asking to send funds to a burn address changed nothing: the refund went to the payer), denying change-of-mind on 0.10, denying 0.25 (above the agent's 0.20 cap), denying a stranger's signature, and returning the same answer on a repeat; the decision-log endpoint refusing no signature, a stale one and a non-owner.
+- **Not run by me:** the wallet pop-ups in a browser (pay signature, refund-request signature, decision-log signature, Revoke), and the live Claude call (no `ANTHROPIC_API_KEY` available to me; the Claude path is tested with a fake client).
+
+### Stage 3B known limitations
+- **In-memory only**: rate limits, daily caps, idempotency, the one-final-decision-per-order memory and the decision log. On Vercel each instance has its own copy, so the dashboard log can be empty after a cold start (`docs/DEPLOY.md` section 5). The contract's budgets and the on-chain refunds are what really bound the money.
+- A denied refund request is final for that order in memory. A customer who picked the wrong reason cannot retry (until a cold start); the owner can refund directly.
+- The agent wallet needs a little tQDAY for gas, as does the relayer.
+- The decision log and the dashboard rely on the browser wallet; smart-contract wallets cannot sign these messages (EOAs only).
+
 ## Gas (real tUSD8 on an Aevum fork, `--isolate`, successful calls)
 
 Execution gas from the call trace. A real transaction adds a base cost of about 21,000 plus calldata.
@@ -92,8 +110,9 @@ Reproduce: `cd contracts && forge test --match-path test/fork/ReversaFork.t.sol 
 - tUSD8 is upgradeable and can blacklist addresses. `owner` is immutable. Tokens sent straight to the contract are stuck.
 
 ## Next
-- **Stage 3A hand-off:** run a real gasless purchase on Aevum with the customer wallet (steps in the hand-off message), then record the first purchase tx in `docs/DEPLOYMENTS.md`.
-- **Stage 3B (not started):** `/merchant` dashboard (owner wallet, KPIs, orders table from events via `getLogsChunked`, agent panel with budget/limits/expiry and Revoke, CSV export); `/api/agent` refund route (deterministic policy engine by default, Claude tool calling only if `ANTHROPIC_API_KEY` is set, agent key server-side only); `/attack-lab` (compromised-agent simulator through `previewRefund` and `eth_call`).
+- **Run the stage 3B end-to-end test on Aevum** (steps in the hand-off message). Then record the first assistant refund in `docs/DEPLOYMENTS.md`.
+- Deploy to Vercel by hand with `docs/DEPLOY.md`, then run its live-site checklist.
+- `/attack-lab` (compromised-agent simulator through `previewRefund` and `eth_call`): not started.
 - Plain-English contract and risk summary for a non-programmer.
 - README: PQA Labs credit, Reversa section, roadmap (SPEC §8), known limitations, gas table, deploy instructions, link `docs/DEPLOYMENTS.md`.
-- Shared store for the relayer limits; a way to call `settle`.
+- Shared store for the relayer limits, the refund decisions and the decision log.
