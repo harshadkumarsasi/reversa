@@ -165,7 +165,7 @@ Known limitation to document: the contract does not know prices. The app must co
 3. **`setAgent()`** sets `agentActive = true` and resets the budget window: `windowStart = now`, `windowSpent = 0`.
 4. **`agentBudgetRemaining()`** is a read-only view: `dailyBudget` if the 24h window has expired, otherwise `dailyBudget - windowSpent` (never below 0).
 5. **Constructor.** No agent set, not paused. Reverts `ZeroAddress` for a zero `token`, `owner`, `payout` or `feeRecipient`. `feeBps <= 500`. `holdSeconds` between 60 seconds and 30 days.
-6. **Setters.** `setHoldSeconds` uses the same 60s–30d bounds. `setPayout` and `setFee` revert `ZeroAddress` on a zero address.
+6. **Setters.** `setHoldSeconds` uses the same 60s–30d bounds. `setPayout` and `setFee` revert `ZeroAddress` on a zero address. (v1.3: they also revert `SelfRecipient` for the Reversa contract's own address, see §12.8.)
 7. **`statusOf`.** `None` if the order does not exist; else `Settled` if settled; else `Refunded` if `refunded == amount`; else `PartiallyRefunded` if `refunded > 0`; else `Held`.
 8. **Fully refunded orders** are never marked settled; `settle()` on them reverts `NothingToSettle`.
 9. **Safety plumbing.** Non-transient OpenZeppelin `ReentrancyGuard`; `SafeERC20` for every token transfer.
@@ -203,3 +203,37 @@ The agent's daily budget uses a **fixed 24h window**, not a sliding one. The win
 
 ### 11.5 Deployment env vars
 `script/DeployReversa.s.sol` reads `OWNER` (default: deployer), `PAYOUT` (default: `OWNER`), `FEE_RECIPIENT` (default: `PAYOUT`), `FEE_BPS` (default 0) and `HOLD_SECONDS` (default 300, demo only). The token is always the real tUSD8. It only runs on chain 44005 or 440050 and refuses anvil's public accounts on 44005. Keys come only from the Foundry keystore (`--account`).
+
+## 12. Audit outcome and threat model
+
+An adversarial audit (`docs/AUDIT.md`, with a status table for every finding) found **no Critical or High issues**: refunds always go to the payer, never above the amount paid, never above the agent's limits, and the contract never pays out more than it took in. What follows is what the audit made explicit about the *edges* of that claim. Operators must read this before going live.
+
+### 12.1 Worst case of a stolen agent key = `totalBudget`
+A thief holding the agent key can refund at most `totalBudget` per agent configuration (and at most 2 × `dailyBudget` in a short time at a window boundary, §11.1, always within `totalBudget`). **Set `totalBudget` to what the merchant can afford to lose.** Keep `perRefundMax` and `dailyBudget` small, so the owner has time to notice and revoke.
+
+### 12.2 The agent-as-customer attack (audit M-1)
+"Refunds only go back to the payer" does not mean "no loss". The thief can also *be* a customer: pay for goods from their own wallet, receive the goods, then refund their own orders with the stolen agent key while the hold window is open. The money goes "back to the payer" exactly as promised, but the payer is the thief, and the merchant has lost the goods.
+- There is deliberately **no "agent cannot be a payer" rule**. It would not help: the thief simply pays from a second wallet and uses the agent key only to refund.
+- The loss is bounded by §12.1. Off-chain mitigations: ship (high-value) goods only after `settle`, and watch agent refunds that go to recent buyers.
+
+### 12.3 Budget burn, and the owner's escape hatch (audit L-2)
+A thief can also use up the agent's budget on throwaway orders of their own (costing only gas), so genuine refunds by the agent get refused with codes 11/12. No money is lost. **Escape hatch:** the owner calls `revokeAgent()` (effective at once) and refunds customers directly. Owner refunds ignore all agent limits, and are subject only to the hold window and the amount paid.
+
+### 12.4 `setAgent` refills the lifetime budget: do not automate renewal (audit L-1)
+`setAgent` resets `totalSpent` to 0 (§11.2), even if it is only called to extend `expiry`. "Lifetime" therefore means "since the last `setAgent`". **Never automate `setAgent`** (for example a cron that renews expiry): it would turn the lifetime cap into a periodic refill. Renew by hand, after checking what the agent spent.
+
+### 12.5 tUSD8 is upgradeable and can blacklist addresses (audit L-3, I-7)
+tUSD8 is a USDC-style token behind an upgradeable proxy, with live admin, pauser and blacklister roles. Reversa cannot control any of them.
+- A **blacklisted payer** cannot be refunded on-chain (the token reverts), although `previewRefund` still returns 0. The order can still be settled.
+- A **blacklisted `payout` or `feeRecipient`** makes every `settle` revert until the owner calls `setPayout` / `setFee`.
+- If **Reversa itself is blacklisted, or the token is paused**, everything freezes. Nothing in the contract can fix that.
+- A token upgrade could change transfer behaviour (for example add a transfer fee), which would break the accounting.
+
+### 12.6 The owner is immutable (audit I-8, I-11)
+`owner` is set once in the constructor and cannot be transferred. The owner key can redirect all future settlements (`setPayout`), so it is the most valuable key in the system, and a lost owner key cannot be replaced. Choose it carefully at deploy time (a hardware wallet), and double-check `OWNER` before broadcasting: it is permanent. **Roadmap:** a multisig owner and two-step ownership transfer.
+
+### 12.7 Tokens sent directly to the contract are stuck (audit I-6)
+Only `pay` / `payWithAuthorization` create orders. tUSD8 transferred straight to the Reversa address (not through `pay`) belongs to no order and cannot be moved out: there is no sweep function, by design (it would be a new feature and a new risk).
+
+### 12.8 Change made after the audit (v1.3, audit L-4)
+The constructor, `setPayout` and `setFee` revert **`SelfRecipient`** if `payout` or `feeRecipient` is the Reversa contract's own address. Otherwise settled money would be "paid" to the contract itself and locked for good.
