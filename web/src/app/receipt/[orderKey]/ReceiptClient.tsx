@@ -13,6 +13,7 @@ import { useToken } from "@/components/useToken";
 import { clock, money, orderLabel, short } from "@/lib/format";
 import { useNetwork } from "@/lib/network";
 import { deriveReceipt, type PaidEvent, type ReceiptOrder, type RefundEvent, type SettledEvent } from "@/lib/receipt";
+import { RefundRequestForm } from "./RefundRequestForm";
 import { paidEvent, refundedEvent, reversaAbi, settledEvent, statusName, type OrderStatus } from "@/lib/reversa-abi";
 
 const POLL_MS = 3000;
@@ -268,6 +269,10 @@ export function ReceiptClient({ orderKey }: { orderKey: Hex }) {
           </div>
         </dl>
       </section>
+
+      {(snap.status === "Held" || snap.status === "PartiallyRefunded") && view.remaining > 0 && (
+        <RefundRequestForm orderKey={orderKey} payer={snap.order.payer} onDecided={() => void q.refetch()} />
+      )}
 
       <section className="card stack" aria-label="Timeline">
         <div className="row-between">
