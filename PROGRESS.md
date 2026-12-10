@@ -88,6 +88,25 @@
 - The agent wallet needs a little tQDAY for gas, as does the relayer.
 - The decision log and the dashboard rely on the browser wallet; smart-contract wallets cannot sign these messages (EOAs only).
 
+### Fixes from the live test on Aevum
+- **A/E. Escalation is not a denial.** A request above the agent's per-refund cap (or when its budget is used up, or it is off or expired) is now `escalated`: an amber **Sent to the shop owner for review** on the receipt, kept through a reload by `GET /api/agent/status` (read from the in-memory decision log; after a server restart the form can reappear, the chain stays the truth). Rule denials stay red, approvals green. The decision log has three distinct styles: Approved (green), Escalated (amber, "Waiting for the shop owner"), Denied (red).
+- **B. Owner review queue** on `/merchant` (owner only): **Approve refund** sends `Reversa.refund` from the owner's own browser wallet after a `previewRefund` dry run (no relayer, no agent key); **Decline** is owner-signed. `POST /api/agent/review` only records the decision; for approve it re-checks the owner's refund tx on chain.
+- **C.** `docs/DEMO_SCRIPT.md` and the README flow cover the escalation path.
+- **D. One receipt ID everywhere**: `receiptLabel(orderKey)` (like `#F96C-38E1`) through `<ReceiptId>`, full ID on hover and in the CSV; the orderId-based label is gone (a test scans the source).
+- Checked on a local fork: escalation, status after reload, and the owner's refund verified on chain by the review route.
+
+### Stage 3C: Attack Lab, evidence script, README, judging docs
+- **`/attack-lab`** (public, no wallet): the refund signature from the ABI (no address parameter), the agent's live limits and the worst-case line; live `previewRefund` cards for real orders (stranger, above the cap, above what was paid, after the window, after settlement, already refunded) with the contract's code and name and a Blocked badge (falls back to any real order and says when a stricter check fired first); a table from `docs/evidence/attacks.json` (empty state until the script has run); the real refund tx decoded live (the token transfer went to the payer). Checked read-only against Aevum testnet.
+- **`script/evidence/attacks.sh`** (written, **not run by me**): `--plan` prints the plan; otherwise asks for `SEND`, reads `AGENT_PRIVATE_KEY` and `RELAYER_PRIVATE_KEY` from exported variables only, signs owner txs with the keystore (password read silently into an unexported variable, passed over a pipe), restores the demo limits (warns that `setAgent` refills the lifetime budget), pays 9 small orders from the owner wallet, sends attacks A1 to A9 with a forced gas limit so reverts are mined, decodes each error, restores the agent, settles the rest, and writes `docs/evidence/attacks.json` and `docs/EVIDENCE.md`. Checked with `bash -n` and by running only its file-writing part on fake input.
+- **README** rewritten (pitch, problem, claim, Mermaid diagram, flows, Aevum usage, judge quick test, setup and variables, limits, roadmap, credit). **`docs/JUDGE.md`** (seven criteria with exact evidence). **`docs/DEMO_SCRIPT.md`**: timed 3-minute script (15/30/20/40/20/30/15/10 seconds) and a fallback plan.
+- **Polish**: social preview image, apple icon, `metadataBase`, global error page, loading skeleton, 390px layouts, zero console errors or warnings on a production build for `/`, `/checkout/[sku]`, `/receipt/[orderKey]`, `/merchant`, `/attack-lab`, the 404 and `/dev`.
+- **Tests**: 182 web tests (14 new for the Attack Lab, 26 for escalation, the review queue and the single receipt ID) plus 93 + 6 contract tests; `make check` green.
+
+### Stage 3C known limitations
+- `docs/EVIDENCE.md` and `docs/evidence/attacks.json` do not exist until you run the evidence script; the Attack Lab shows an empty state and JUDGE.md points at them.
+- The script's agent and relayer keys appear in the `cast` process's argument list for a few seconds per transaction (cast has no environment form for a raw key). Use testnet-only keys on your own machine.
+- The review queue and decision log are in server memory (see stage 3B limitations). Wallet pop-ups (refund-request signature, decision-log signature, Approve, Decline, Revoke) were not run by me in a browser.
+
 ## Gas (real tUSD8 on an Aevum fork, `--isolate`, successful calls)
 
 Execution gas from the call trace. A real transaction adds a base cost of about 21,000 plus calldata.
@@ -110,9 +129,8 @@ Reproduce: `cd contracts && forge test --match-path test/fork/ReversaFork.t.sol 
 - tUSD8 is upgradeable and can blacklist addresses. `owner` is immutable. Tokens sent straight to the contract are stuck.
 
 ## Next
-- **Run the stage 3B end-to-end test on Aevum** (steps in the hand-off message). Then record the first assistant refund in `docs/DEPLOYMENTS.md`.
+- **Run the evidence script** (commands in the hand-off message), commit `docs/evidence/attacks.json` and `docs/EVIDENCE.md`, redeploy so the Attack Lab shows them.
+- **Test the owner review queue end to end** (steps in the hand-off message), then record the first escalated refund in `docs/DEPLOYMENTS.md`.
 - Deploy to Vercel by hand with `docs/DEPLOY.md`, then run its live-site checklist.
-- `/attack-lab` (compromised-agent simulator through `previewRefund` and `eth_call`): not started.
 - Plain-English contract and risk summary for a non-programmer.
-- README: PQA Labs credit, Reversa section, roadmap (SPEC §8), known limitations, gas table, deploy instructions, link `docs/DEPLOYMENTS.md`.
 - Shared store for the relayer limits, the refund decisions and the decision log.
