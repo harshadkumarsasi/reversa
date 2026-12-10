@@ -53,6 +53,23 @@
 - `.claude/` added to `.gitignore`.
 - `make check` green: 93 local tests (66 unit, 15 audit, 11 Checkout, 1 invariant suite with 8 invariants) and 6 fork tests.
 
+### Stage 3A: storefront, gasless checkout, relayer, receipt (web app)
+- **Deployed** on Aevum testnet (44005): Reversa `0x33648b39DB3Ed349d05337aeFFD40866DDD0f80D`, block 5343581, agent set with a 10-day expiry. Recorded in `docs/DEPLOYMENTS.md` (addresses, tx hashes, settings read back from the chain, deployed commit `86c3c6c` checked against the deploy tx bytecode).
+- **Rebrand:** Reversa name, wordmark, favicon, metadata, one light design system (`docs/DESIGN.md`, contrast measured, all text at least 4.5:1). Aevum is the only network in the UI (no switcher). The kit's Setup and Docs pages moved to `/dev` and `/dev/docs`.
+- **Shop and checkout:** `/` and `/checkout/[sku]`, three items at 0.05, 0.10 and 0.25 tUSD8 from the server-side price list `web/src/lib/catalog.ts`. Gasless pay signs EIP-3009 `ReceiveWithAuthorization` with the nonce read from `Reversa.authNonce(payer, orderId)` (cross-checked against a local computation), 9 minute signature. Approve + pay stays as a fallback.
+- **Relayer** `/api/relay` (rules in `web/src/lib/relay-guard.ts`, notes in `docs/RELAYER.md`): only `payWithAuthorization`, exact server price, window at most 10 minutes, simulate before sending, legacy tx, per-IP and per-payer rate limit, daily cap, refuses anvil keys on a real network, idempotent per order key (payer + orderId).
+- **Receipt** `/receipt/[orderKey]`: polls the chain every 3 seconds over HTTPS, timeline Paid, hold countdown, Settled or Refunded, tx hashes, explorer links, plain-language status, shareable URL.
+- **Errors:** every Reversa custom error and `previewRefund` code is mapped in `web/src/lib/errors.ts` (a test reads `Reversa.sol` and fails on any gap).
+- **Tests:** 56 web tests (`make test-web`, part of `make check`) on top of the 93 local and 6 fork contract tests. Two planted bugs were caught.
+- **Checked on a local fork of Aevum** with the real deployed contract (anvil keys, local only): gasless purchase through `/api/relay`; two identical concurrent requests plus a retry sent exactly one transaction (relayer nonce +1); receipt page in all of Held, Refunded in full, and Partly refunded then Settled with fee; no browser console errors on any page.
+- **Limits of this check:** the wallet pop-up path (MetaMask signing the typed data from the page) has not been run by me. The first real wallet run on Aevum is the item below.
+
+### Stage 3A known limitations
+- **Relayer limits are in memory only** (rate limits, daily cap, idempotency memory). On serverless hosts each instance has its own copy and a cold start wipes it. The chain still blocks double payment and every send is simulated first. Move to a shared store before real use (`docs/RELAYER.md`).
+- **Nothing calls `settle` yet.** After the hold window a Held order shows "Ready to release". Someone has to call `Reversa.settle(orderKey)` (anyone may). The web app has no button for it.
+- The receipt's first load scans for the `Paid` event from the deploy block (or from `?b=<block>` in the link the checkout gives you). Fine now, a few requests; a busy contract would want an indexer.
+- `next build` printed a security advisory for the pinned Next.js 16.4.3. Not upgraded (not asked for); decide before any public deploy.
+
 ## Gas (real tUSD8 on an Aevum fork, `--isolate`, successful calls)
 
 Execution gas from the call trace. A real transaction adds a base cost of about 21,000 plus calldata.
@@ -74,18 +91,9 @@ Reproduce: `cd contracts && forge test --match-path test/fork/ReversaFork.t.sol 
 - A stolen agent key can cost up to `totalBudget`, including through the agent-as-customer attack. `setAgent` refills the budget, so never automate it.
 - tUSD8 is upgradeable and can blacklist addresses. `owner` is immutable. Tokens sent straight to the contract are stuck.
 
-## Next (not started)
+## Next
+- **Stage 3A hand-off:** run a real gasless purchase on Aevum with the customer wallet (steps in the hand-off message), then record the first purchase tx in `docs/DEPLOYMENTS.md`.
+- **Stage 3B (not started):** `/merchant` dashboard (owner wallet, KPIs, orders table from events via `getLogsChunked`, agent panel with budget/limits/expiry and Revoke, CSV export); `/api/agent` refund route (deterministic policy engine by default, Claude tool calling only if `ANTHROPIC_API_KEY` is set, agent key server-side only); `/attack-lab` (compromised-agent simulator through `previewRefund` and `eth_call`).
 - Plain-English contract and risk summary for a non-programmer.
-- README: PQA Labs credit, Reversa section, roadmap (SPEC §8), known limitations, gas table, deploy instructions.
-- **Deploy to Aevum testnet (you run it):**
-
-  ```sh
-  OWNER=0xc72C940d8678053EE36e1844b1Df71A9c6041301 \
-  PAYOUT=0xc72C940d8678053EE36e1844b1Df71A9c6041301 \
-  FEE_RECIPIENT=0xc72C940d8678053EE36e1844b1Df71A9c6041301 \
-  FEE_BPS=50 HOLD_SECONDS=300 \
-  make deploy-reversa-aevum ACCOUNT=aevum-deployer
-  ```
-
-  Then `setAgent` (perRefundMax 0.2, dailyBudget 0.5, totalBudget 1.0 tUSD8, expiry 3 days). The command is in the stage-3 hand-off message. Record the address, commit hash and tx hashes in the README.
-- Relayer and agent app work (per CLAUDE.md relayer rules).
+- README: PQA Labs credit, Reversa section, roadmap (SPEC §8), known limitations, gas table, deploy instructions, link `docs/DEPLOYMENTS.md`.
+- Shared store for the relayer limits; a way to call `settle`.
