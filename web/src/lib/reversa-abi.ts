@@ -21,6 +21,8 @@ export const reversaAbi = parseAbi([
   "function dailyBudget() view returns (uint256)",
   "function totalBudget() view returns (uint256)",
   "function totalSpent() view returns (uint256)",
+  "function windowStart() view returns (uint256)",
+  "function windowSpent() view returns (uint256)",
   "function agentBudgetRemaining() view returns (uint256)",
   // payments
   "function pay(bytes32 orderId, uint256 amount)",
