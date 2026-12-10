@@ -15,7 +15,7 @@ vi.mock("viem", async (orig) => ({
 }));
 vi.mock("@/lib/env", () => ({ defaultNetwork: { chain: { id: 44005 }, reversa: "0x33648b39DB3Ed349d05337aeFFD40866DDD0f80D" } }));
 vi.mock("@/lib/relayer-server", async () => {
-  const g = await import("@/lib/relay-guard");
+  const g = await import("@/lib/server-guards");
   return { limiter: new g.RateLimiter(), clientIp: () => String(Math.random()) };
 });
 
@@ -42,17 +42,17 @@ describe("POST /api/agent/review", () => {
     const key = newKey();
     m.recovered = STRANGER;
     expect((await post({ action: "decline", orderKey: key, ts: now(), signature: SIG })).status).toBe(403);
-    expect(auditLog.status(key).decision).toBeNull();
+    expect((await auditLog.status(key)).decision).toBeNull();
   });
 
   it("decline by the owner records a denial the customer will see", async () => {
     const key = newKey();
-    auditLog.resolve(key, { decision: "escalated", engine: "rules", message: "Sent to the shop owner for review." });
+    await auditLog.resolve(key, { decision: "escalated", engine: "rules", message: "Sent to the shop owner for review." });
     m.recovered = OWNER.toLowerCase();
     const res = await post({ action: "decline", orderKey: key, ts: now(), signature: SIG });
     expect(res.status).toBe(200);
-    expect(auditLog.status(key)).toEqual({ decision: "denied", message: "The shop owner reviewed your request and declined it." });
-    expect(auditLog.list()[0]).toMatchObject({ orderKey: key, decision: "denied", engine: "owner" });
+    expect(await auditLog.status(key)).toEqual({ decision: "denied", message: "The shop owner reviewed your request and declined it." });
+    expect((await auditLog.list())[0]).toMatchObject({ orderKey: key, decision: "denied", engine: "owner" });
   });
 
   it("decline needs a fresh signature", async () => {
@@ -73,15 +73,15 @@ describe("POST /api/agent/review", () => {
     m.receipt = { status: "success", to: "0x33648b39DB3Ed349d05337aeFFD40866DDD0f80D", logs: [] };
     m.logs = [];
     expect((await post({ action: "approve", orderKey: key, hash: HASH })).status).toBe(409);
-    expect(auditLog.status(key).decision).toBeNull();
+    expect((await auditLog.status(key)).decision).toBeNull();
   });
 
   it("approve by the owner moves the request from escalated to approved", async () => {
     const key = newKey();
-    auditLog.resolve(key, { decision: "escalated", engine: "rules", message: "Sent to the shop owner for review." });
+    await auditLog.resolve(key, { decision: "escalated", engine: "rules", message: "Sent to the shop owner for review." });
     expect((await post({ action: "approve", orderKey: key, hash: HASH })).status).toBe(200);
-    expect(auditLog.status(key).decision).toBe("approved");
-    expect(auditLog.list()[0]).toMatchObject({ decision: "approved", engine: "owner", amount: "250000", hash: HASH });
+    expect((await auditLog.status(key)).decision).toBe("approved");
+    expect((await auditLog.list())[0]).toMatchObject({ decision: "approved", engine: "owner", amount: "250000", hash: HASH });
   });
 
   it("refuses malformed requests and unknown orders", async () => {

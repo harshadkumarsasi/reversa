@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DailyCap, MIN_SIGNATURE_REMAINING_SECONDS, parseRelayRequest, RateLimiter, relayerKeyProblem, Submissions } from "./relay-guard";
+import { MIN_SIGNATURE_REMAINING_SECONDS, parseRelayRequest, relayerKeyProblem } from "./relay-guard";
 
 const NOW = 1_800_000_000;
 const CHAIN = 44005;
@@ -123,77 +123,6 @@ describe("relayer key", () => {
   it("allows them on local chains, and allows any other key anywhere", () => {
     expect(relayerKeyProblem(ANVIL_0, 440050, [31337, 440050])).toBeUndefined();
     expect(relayerKeyProblem(REAL, 44005, [31337, 440050])).toBeUndefined();
-  });
-});
-
-describe("rate limiter", () => {
-  it("allows up to max hits per window, then refuses", () => {
-    let t = 0;
-    const l = new RateLimiter(() => t);
-    expect([1, 2, 3].map(() => l.limited("ip:1", 3))).toEqual([false, false, false]);
-    expect(l.limited("ip:1", 3)).toBe(true);
-  });
-  it("keeps buckets apart and forgets after the window", () => {
-    let t = 0;
-    const l = new RateLimiter(() => t);
-    for (let i = 0; i < 4; i++) l.limited("payer:a", 3);
-    expect(l.limited("payer:b", 3)).toBe(false);
-    t = 60_001;
-    expect(l.limited("payer:a", 3)).toBe(false);
-  });
-});
-
-describe("daily cap", () => {
-  it("refuses once the cap is reached and resets on a new UTC day", () => {
-    let t = Date.UTC(2026, 11, 10, 12);
-    const cap = new DailyCap(2, () => t);
-    expect(cap.reached()).toBe(false);
-    cap.record();
-    cap.record();
-    expect(cap.reached()).toBe(true);
-    expect(cap.count).toBe(2);
-    t = Date.UTC(2026, 11, 11, 0, 0, 1);
-    expect(cap.reached()).toBe(false);
-    expect(cap.count).toBe(0);
-  });
-});
-
-describe("idempotency (same order twice never means a second transaction)", () => {
-  const HASH = `0x${"cd".repeat(32)}` as const;
-  it("lets only one request claim an order", () => {
-    const s = new Submissions(() => 0);
-    expect(s.claim("44005:k1")).toBe(true);
-    expect(s.claim("44005:k1")).toBe(false);
-  });
-  it("remembers the first result", () => {
-    const s = new Submissions(() => 0);
-    s.claim("k");
-    s.complete("k", HASH);
-    expect(s.get("k")?.hash).toBe(HASH);
-    expect(s.claim("k")).toBe(false);
-  });
-  it("keeps different orders apart", () => {
-    const s = new Submissions(() => 0);
-    expect(s.claim("a")).toBe(true);
-    expect(s.claim("b")).toBe(true);
-  });
-  it("can be released after a failure so the customer can retry", () => {
-    const s = new Submissions(() => 0);
-    s.claim("k");
-    s.release("k");
-    expect(s.claim("k")).toBe(true);
-  });
-  it("gives up a claim that never got a hash, but never one that has a hash", () => {
-    let t = 0;
-    const s = new Submissions(() => t);
-    s.claim("stuck");
-    s.claim("sent");
-    s.complete("sent", HASH);
-    t = 119_000;
-    expect(s.claim("stuck")).toBe(false);
-    t = 121_000;
-    expect(s.claim("stuck")).toBe(true);
-    expect(s.claim("sent")).toBe(false);
   });
 });
 

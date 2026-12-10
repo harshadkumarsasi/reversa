@@ -2,7 +2,8 @@ import { isHex, type Hex } from "viem";
 import { nonceManager, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { aevumFork, localAnvil } from "@aevum-kit/aevum";
 import { defaultNetwork } from "./env";
-import { DailyCap, relayerKeyProblem } from "./relay-guard";
+import { relayerKeyProblem } from "./relay-guard";
+import { DailyCap } from "./server-guards";
 
 /**
  * The refund agent's key. Server only. Read from process.env.AGENT_PRIVATE_KEY, never logged, never sent anywhere.
@@ -27,4 +28,4 @@ export function agentAccount(): PrivateKeyAccount | undefined {
 
 const limit = Number.parseInt(process.env.AGENT_DAILY_TX_LIMIT ?? "", 10);
 /** A cap on how many refund transactions the agent sends per day (gas and abuse). The contract's money budgets apply on top. */
-export const agentCap = new DailyCap(Number.isFinite(limit) && limit > 0 ? limit : 50);
+export const agentCap = new DailyCap("agent", Number.isFinite(limit) && limit > 0 ? limit : 50);

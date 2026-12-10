@@ -5,6 +5,7 @@ import { defaultNetwork } from "@/lib/env";
 import { auditReadMessage, REQUEST_MAX_AGE_SECONDS } from "@/lib/refund-request";
 import { clientIp, limiter } from "@/lib/relayer-server";
 import { reversaAbi } from "@/lib/reversa-abi";
+import { StoreUnavailable } from "@/lib/store";
 
 /**
  * The decision log, for the owner only. The dashboard asks the owner wallet to sign "Reversa decision log + time";
@@ -13,7 +14,11 @@ import { reversaAbi } from "@/lib/reversa-abi";
 export const runtime = "nodejs";
 
 export async function GET(req: Request) {
-  if (limiter.limited(`audit-ip:${clientIp(req)}`, 20)) return NextResponse.json({ error: "Too many requests." }, { status: 429 });
+  try {
+    if (await limiter.limited(`audit-ip:${clientIp(req)}`, 20)) return NextResponse.json({ error: "Too many requests." }, { status: 429 });
+  } catch (e) {
+    if (!(e instanceof StoreUnavailable)) throw e; // read-only view: carry on without the rate limit rather than fail
+  }
   const ts = Number(req.headers.get("x-audit-ts"));
   const signature = req.headers.get("x-audit-signature") ?? "";
   if (!Number.isInteger(ts) || Math.abs(Date.now() / 1000 - ts) > REQUEST_MAX_AGE_SECONDS || !isHex(signature) || signature.length !== 132) {
@@ -28,5 +33,11 @@ export async function GET(req: Request) {
   } catch {
     return NextResponse.json({ error: "Could not verify the signature." }, { status: 401 });
   }
-  return NextResponse.json({ entries: auditLog.list() });
+  try {
+    return NextResponse.json({ entries: await auditLog.list() });
+  } catch (e) {
+    if (!(e instanceof StoreUnavailable)) throw e;
+    // Read-only view: fail open with an empty log and say why, so the dashboard can show a clear message.
+    return NextResponse.json({ entries: [], unavailable: true });
+  }
 }

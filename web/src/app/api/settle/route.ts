@@ -3,6 +3,8 @@ import { BaseError, createPublicClient, createWalletClient, http, type Hex } fro
 import { defaultNetwork } from "@/lib/env";
 import { explain, reversaErrorMessage } from "@/lib/errors";
 import { parseSettleRequest, settleBlocker } from "@/lib/relay-guard";
+import { failClosed } from "@/lib/store-guard";
+import { StoreUnavailable } from "@/lib/store";
 import { cap, clientIp, limiter, relayer, submissions } from "@/lib/relayer-server";
 import { reversaAbi } from "@/lib/reversa-abi";
 
@@ -15,7 +17,7 @@ import { reversaAbi } from "@/lib/reversa-abi";
  * per IP and per order, counted in the same daily cap as payments, and idempotent per order.
  * The money always goes where the contract sends it (payout and fee recipient). This route chooses no address.
  *
- * IN-MEMORY LIMITATION: limits and idempotency memory live in this process (see lib/relayer-server.ts and docs/RELAYER.md).
+ * Limits, the daily cap and the idempotency memory are in the shared store (lib/store.ts). If it is down, nothing is sent (503).
  */
 export const runtime = "nodejs";
 /** Seconds a serverless host may let this route run (it waits on the chain, and for /api/agent also on Claude). */
@@ -40,8 +42,8 @@ export async function GET() {
   return NextResponse.json({ enabled: Boolean(relayer() && defaultNetwork.reversa) });
 }
 
-export async function POST(req: Request) {
-  if (limiter.limited(`settle-ip:${clientIp(req)}`, PER_IP_PER_MINUTE)) return fail("Too many requests. Wait a minute and try again.", 429);
+export const POST = failClosed(async (req: Request) => {
+  if (await limiter.limited(`settle-ip:${clientIp(req)}`, PER_IP_PER_MINUTE)) return fail("Too many requests. Wait a minute and try again.", 429);
 
   let body: unknown;
   try {
@@ -62,7 +64,7 @@ export async function POST(req: Request) {
   const results: Result[] = [];
 
   for (const orderKey of parsed.orderKeys) {
-    if (limiter.limited(`settle-order:${orderKey}`, PER_ORDER_PER_MINUTE)) {
+    if (await limiter.limited(`settle-order:${orderKey}`, PER_ORDER_PER_MINUTE)) {
       results.push({ orderKey, ok: false, error: "Too many attempts for this order. Wait a minute." });
       continue;
     }
@@ -75,17 +77,17 @@ export async function POST(req: Request) {
 
       // Idempotency: already settled on chain, or already submitted by this process.
       if (order.settled) {
-        results.push({ orderKey, ok: true, existing: true, status: "settled", hash: submissions.get(key)?.hash });
+        results.push({ orderKey, ok: true, existing: true, status: "settled", hash: (await submissions.get(key))?.hash });
         continue;
       }
-      const known = submissions.get(key);
+      const known = await submissions.get(key);
       if (known) {
         if (!known.hash) {
           results.push({ orderKey, ok: true, existing: true, status: "pending" });
           continue;
         }
         const receipt = await client.getTransactionReceipt({ hash: known.hash }).catch(() => null);
-        if (receipt?.status === "reverted" || (!receipt && Date.now() - known.at > UNCONFIRMED_TTL_MS)) submissions.release(key);
+        if (receipt?.status === "reverted" || (!receipt && Date.now() - known.at > UNCONFIRMED_TTL_MS)) await submissions.release(key);
         else {
           results.push({ orderKey, ok: true, existing: true, status: "submitted", hash: known.hash });
           continue;
@@ -97,28 +99,29 @@ export async function POST(req: Request) {
         results.push({ orderKey, ok: false, error: reversaErrorMessage(blocker) });
         continue;
       }
-      if (!submissions.claim(key)) {
+      if (!(await submissions.claim(key))) {
         results.push({ orderKey, ok: true, existing: true, status: "pending" });
         continue;
       }
       try {
-        if (cap.reached()) {
-          submissions.release(key);
+        const call = { account, address: reversa, abi: reversaAbi, functionName: "settle", args: [orderKey] } as const;
+        await client.simulateContract(call); // a failure here costs no gas
+        // Reserve one transaction under the daily cap BEFORE sending (atomic). If the storage is down this throws and nothing is sent.
+        if (!(await cap.tryRecord())) {
+          await submissions.release(key);
           results.push({ orderKey, ok: false, error: "The relay has reached its daily limit. Try again tomorrow." });
           continue;
         }
-        const call = { account, address: reversa, abi: reversaAbi, functionName: "settle", args: [orderKey] } as const;
-        await client.simulateContract(call); // a failure here costs no gas
         const wallet = createWalletClient({ account, chain: net.chain, transport });
         const hash = await wallet.writeContract({ ...call, type: "legacy" });
-        cap.record();
-        submissions.complete(key, hash);
+        await submissions.complete(key, hash);
         results.push({ orderKey, ok: true, existing: false, status: "submitted", hash });
       } catch (e) {
-        submissions.release(key);
+        await submissions.release(key).catch(() => undefined);
         throw e;
       }
     } catch (e) {
+      if (e instanceof StoreUnavailable) throw e; // fail closed: handled by failClosed (503), nothing further is sent
       if (e instanceof BaseError && /insufficient funds/i.test(e.message)) {
         console.error("[settle] relayer wallet is out of gas", account.address);
         results.push({ orderKey, ok: false, error: "The relay is out of gas right now." });
@@ -128,4 +131,4 @@ export async function POST(req: Request) {
     }
   }
   return NextResponse.json({ results });
-}
+});

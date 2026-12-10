@@ -8,6 +8,7 @@ import { explain } from "@/lib/errors";
 import { makeClaudeJudge } from "@/lib/llm-judge";
 import { parseRefundRequest, refundRequestMessage } from "@/lib/refund-request";
 import { clientIp, limiter } from "@/lib/relayer-server";
+import { failClosed } from "@/lib/store-guard";
 import { reversaAbi } from "@/lib/reversa-abi";
 
 /**
@@ -20,8 +21,10 @@ import { reversaAbi } from "@/lib/reversa-abi";
  * The customer's note is untrusted. It only goes to the optional Claude call and the audit log.
  * The agent key is read from process.env only and is never logged or returned.
  *
- * IN-MEMORY: the audit log, the "one final decision per order" memory, the rate limits and the daily cap live in this
- * process (docs/RELAYER.md). The contract's own budgets (per refund, daily, lifetime) are what really bound the money.
+ * SHARED STATE: the decision log, the "one final decision per order" memory, the atomic "being decided now" claim, the rate limits and
+ * the daily cap are in the shared store (lib/store.ts: Upstash Redis on Vercel), so they hold across instances and cold starts. The claim
+ * is taken BEFORE anything is sent; if the storage is down the route answers 503 and no refund goes out (fail closed). The contract's own
+ * budgets (per refund, daily, lifetime) are what really bound the money.
  */
 export const runtime = "nodejs";
 /** Seconds a serverless host may let this route run (it waits on the chain, and for /api/agent also on Claude). */
@@ -39,8 +42,8 @@ function publicOutcome(o: Outcome, existing = false) {
   return { decision: o.decision, message: o.message, engine: o.engine, amount: o.amount?.toString(), hash: o.hash, existing };
 }
 
-export async function POST(req: Request) {
-  if (limiter.limited(`agent-ip:${clientIp(req)}`, PER_IP_PER_MINUTE)) return fail("Too many requests. Wait a minute and try again.", 429);
+export const POST = failClosed(async (req: Request) => {
+  if (await limiter.limited(`agent-ip:${clientIp(req)}`, PER_IP_PER_MINUTE)) return fail("Too many requests. Wait a minute and try again.", 429);
   let body: unknown;
   try {
     body = await req.json();
@@ -58,16 +61,20 @@ export async function POST(req: Request) {
   } catch {
     return fail("Invalid signature.");
   }
-  if (limiter.limited(`agent-order:${r.orderKey}`, PER_ORDER_PER_MINUTE)) return fail("Too many attempts for this order. Wait a minute.", 429);
+  if (await limiter.limited(`agent-order:${r.orderKey}`, PER_ORDER_PER_MINUTE)) return fail("Too many attempts for this order. Wait a minute.", 429);
 
   // One final answer per order: asking again returns the same answer instead of re-rolling it.
-  const earlier = auditLog.final(r.orderKey);
+  const earlier = await auditLog.final(r.orderKey);
   if (earlier) return NextResponse.json(publicOutcome(earlier, true));
 
   const net = defaultNetwork;
   const account = agentAccount();
   const reversa = net.reversa;
   if (!account || !reversa) return fail("The refund assistant isn't available right now. Please contact the shop.", 503);
+
+  // Atomic guard: of any number of parallel requests for this order, exactly one gets to decide (and possibly send a refund).
+  // It is recorded BEFORE anything can be sent. If the storage is down this throws and failClosed answers 503: no refund goes out.
+  if (!(await auditLog.claim(r.orderKey))) return fail("A decision for this order is already being made. Please wait a few seconds and reload.", 409);
 
   const transport = http();
   const client = createPublicClient({ chain: net.chain, transport });
@@ -82,12 +89,11 @@ export async function POST(req: Request) {
     agentAddress: async () => account.address,
     preview: (agent, key, amount) => client.readContract({ address: reversa, abi: reversaAbi, functionName: "previewRefund", args: [agent, key, amount] }),
     send: async (key, amount, reason) => {
-      if (agentCap.reached()) throw new Error("The refund assistant has reached its daily limit.");
       const call = { account, address: reversa, abi: reversaAbi, functionName: "refund", args: [key, amount, reason] } as const;
       await client.simulateContract(call);
-      const hash = await wallet.writeContract({ ...call, type: "legacy" });
-      agentCap.record();
-      return hash;
+      // Reserve one refund under the daily cap BEFORE sending (atomic). If the storage is down this throws and nothing is sent.
+      if (!(await agentCap.tryRecord())) throw new Error("The refund assistant has reached its daily limit.");
+      return wallet.writeContract({ ...call, type: "legacy" });
     },
     judge: apiKey ? makeClaudeJudge(apiKey) : undefined,
     explainError: explain,
@@ -98,22 +104,32 @@ export async function POST(req: Request) {
     outcome = await processRefundRequest({ orderKey: r.orderKey, signer, reason: r.reason, note: r.note }, deps);
   } catch (e) {
     console.error("[agent] request failed", e instanceof Error ? e.name : "error");
+    await auditLog.releaseClaim(r.orderKey).catch(() => undefined);
     return fail("The refund assistant could not be reached. Please try again in a moment.", 503);
   }
 
-  auditLog.record({
-    orderKey: r.orderKey,
-    payer: signer,
-    reason: r.reason,
-    note: r.note,
-    engine: outcome.engine,
-    decision: outcome.decision,
-    amount: outcome.amount?.toString(),
-    code: outcome.code,
-    message: outcome.message,
-    detail: outcome.detail,
-    hash: outcome.hash,
-  });
-  auditLog.remember(r.orderKey, outcome);
+  // From here a refund may already be on chain, so a storage failure must NOT turn into "nothing was sent". Record what we can,
+  // log what we cannot, and still answer with the real outcome. (The claim stays for 2 minutes; the contract refuses a second refund.)
+  try {
+    await auditLog.record({
+      orderKey: r.orderKey,
+      payer: signer,
+      reason: r.reason,
+      note: r.note,
+      engine: outcome.engine,
+      decision: outcome.decision,
+      amount: outcome.amount?.toString(),
+      code: outcome.code,
+      message: outcome.message,
+      detail: outcome.detail,
+      hash: outcome.hash,
+    });
+    await auditLog.remember(r.orderKey, outcome);
+    await auditLog.releaseClaim(r.orderKey);
+  } catch (e) {
+    console.error("[agent] could not record the decision", e instanceof Error ? e.name : "error", outcome.decision, r.orderKey);
+  }
+  // A transient failure ("blocked") decided nothing: let the customer try again straight away.
+  if (outcome.decision === "blocked") await auditLog.releaseClaim(r.orderKey).catch(() => undefined);
   return NextResponse.json(publicOutcome(outcome));
-}
+});

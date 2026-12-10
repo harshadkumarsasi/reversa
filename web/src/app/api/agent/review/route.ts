@@ -4,6 +4,8 @@ import { auditLog } from "@/lib/audit";
 import { defaultNetwork } from "@/lib/env";
 import { reviewMessage, REQUEST_MAX_AGE_SECONDS } from "@/lib/refund-request";
 import { clientIp, limiter } from "@/lib/relayer-server";
+import { failClosed } from "@/lib/store-guard";
+import { StoreUnavailable } from "@/lib/store";
 import { isBytes32 } from "@/lib/reversa";
 import { refundedEvent, reversaAbi } from "@/lib/reversa-abi";
 
@@ -12,15 +14,16 @@ import { refundedEvent, reversaAbi } from "@/lib/reversa-abi";
  *  - approve: the owner already sent Reversa.refund from their own wallet. We check that transaction on chain (it succeeded, it is
  *    the owner's, it went to our contract and carries a Refunded event for this order) and then mark the request approved.
  *  - decline: the owner signs "Reversa review ... decline"; we check the signature recovers to Reversa.owner().
- * IN-MEMORY: the log is lost on a restart (docs/DEPLOY.md section 5). The refund itself is on chain either way.
+ * The log is in the shared store (Upstash Redis on Vercel). If it is unavailable the decision is not recorded and a 503 says so; the
+ * refund itself is on chain either way.
  */
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-export async function POST(req: Request) {
-  if (limiter.limited(`review-ip:${clientIp(req)}`, 20)) return fail("Too many requests.", 429);
+export const POST = failClosed(async (req: Request) => {
+  if (await limiter.limited(`review-ip:${clientIp(req)}`, 20)) return fail("Too many requests.", 429);
   let body: Record<string, unknown>;
   try {
     body = (await req.json()) as Record<string, unknown>;
@@ -47,8 +50,8 @@ export async function POST(req: Request) {
       const signer = await recoverMessageAddress({ message: reviewMessage({ orderKey, action: "decline", ts }), signature: body.signature });
       if (signer.toLowerCase() !== owner.toLowerCase()) return fail("Only the owner wallet can decline.", 403);
       const outcome = { decision: "denied" as const, engine: "owner" as const, message: "The shop owner reviewed your request and declined it." };
-      auditLog.record({ orderKey, payer: order.payer, reason: 0, note: "", engine: "owner", decision: "denied", message: outcome.message });
-      auditLog.resolve(orderKey, outcome);
+      await auditLog.record({ orderKey, payer: order.payer, reason: 0, note: "", engine: "owner", decision: "denied", message: outcome.message });
+      await auditLog.resolve(orderKey, outcome);
       return NextResponse.json({ ok: true, decision: "denied" });
     }
 
@@ -61,12 +64,13 @@ export async function POST(req: Request) {
       const log = parseEventLogs({ abi: [refundedEvent], logs: receipt.logs, args: { orderKey } })[0];
       if (!log) return fail("That transaction did not refund this order.", 409);
       const outcome = { decision: "approved" as const, engine: "owner" as const, message: "The shop owner reviewed your request and approved the refund.", amount: log.args.amount, hash: body.hash };
-      auditLog.record({ orderKey, payer: order.payer, reason: Number(log.args.reason), note: "", engine: "owner", decision: "approved", amount: log.args.amount?.toString(), message: outcome.message, hash: body.hash });
-      auditLog.resolve(orderKey, outcome);
+      await auditLog.record({ orderKey, payer: order.payer, reason: Number(log.args.reason), note: "", engine: "owner", decision: "approved", amount: log.args.amount?.toString(), message: outcome.message, hash: body.hash });
+      await auditLog.resolve(orderKey, outcome);
       return NextResponse.json({ ok: true, decision: "approved" });
     }
     return fail("Malformed request.");
-  } catch {
+  } catch (e) {
+    if (e instanceof StoreUnavailable) throw e;
     return fail("Could not verify that on the network. Try again in a moment.", 503);
   }
-}
+});

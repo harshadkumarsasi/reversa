@@ -1,13 +1,16 @@
 import type { Address, Hex } from "viem";
 import type { Outcome } from "./agent-flow";
+import { appStore } from "./server-state";
+import { LIMITS, TTL, type Store } from "./store";
 
 /**
- * The decision log: every refund request the assistant handled, newest first, shown on the merchant dashboard.
+ * The decision log: every refund request the assistant handled, newest first, shown on the merchant dashboard (the review queue
+ * is the escalated entries nobody has answered). Also remembers one final decision per order, so asking again cannot re-roll a
+ * "no", and holds the atomic "being decided right now" marker that stops two parallel requests from both acting on one order.
  *
- * IN-MEMORY: it lives in one server process and is lost on a restart or cold start (and each serverless instance
- * has its own). The refunds themselves are permanent on chain (Refunded events); this is the "why" next to them.
- * Move it to a database before relying on it. Also keeps one final decision per order, so asking again can not
- * re-roll a "no" (see docs/RELAYER.md for the same limitation).
+ * Kept in the shared store (Upstash Redis on Vercel), namespaced by chain and contract: it survives cold starts and is the same on
+ * every instance. Decision log and decisions live 30 days; the log keeps at most 200 entries. Nothing secret is stored: no keys,
+ * no signatures, no IP addresses; the customer's note is cut to 120 characters.
  */
 export interface AuditEntry {
   id: number;
@@ -26,40 +29,59 @@ export interface AuditEntry {
   hash?: Hex;
 }
 
-const MAX_ENTRIES = 200;
+/** An Outcome as stored: JSON-safe (the amount is a string, not a bigint). */
+type StoredOutcome = Omit<Outcome, "amount"> & { amount?: string };
+const toStored = (o: Outcome): StoredOutcome => ({ ...o, amount: o.amount?.toString() });
+const fromStored = (o: StoredOutcome): Outcome => ({ ...o, amount: o.amount !== undefined ? BigInt(o.amount) : undefined });
 
 export class AuditLog {
-  private entries: AuditEntry[] = [];
-  private decided = new Map<string, Outcome>();
-  private next = 1;
-  constructor(private now: () => number = Date.now) {}
+  constructor(
+    private now: () => number = Date.now,
+    private store: () => Store = () => appStore,
+  ) {}
+  private decidedKey = (orderKey: string) => `decided:${orderKey.toLowerCase()}`;
 
-  record(e: Omit<AuditEntry, "id" | "at">): AuditEntry {
-    const entry: AuditEntry = { ...e, id: this.next++, at: Math.floor(this.now() / 1000), note: e.note.slice(0, 120) };
-    this.entries.unshift(entry);
-    if (this.entries.length > MAX_ENTRIES) this.entries.length = MAX_ENTRIES;
+  async record(e: Omit<AuditEntry, "id" | "at">): Promise<AuditEntry> {
+    const s = this.store();
+    const id = await s.incr("log:seq", { ttlSeconds: TTL.decisions });
+    const entry: AuditEntry = { ...e, id, at: Math.floor(this.now() / 1000), note: e.note.slice(0, 120) };
+    await s.push("log", entry, { max: LIMITS.logEntries, ttlSeconds: TTL.decisions });
     return entry;
   }
-  list(): AuditEntry[] {
-    return [...this.entries];
+  /** Newest first. */
+  async list(): Promise<AuditEntry[]> {
+    return this.store().list<AuditEntry>("log", LIMITS.logEntries);
   }
-  /** A final decision (approved or denied) for this order, if one was made. */
-  final(orderKey: string): Outcome | undefined {
-    return this.decided.get(orderKey.toLowerCase());
+
+  /** A final decision (approved, escalated or denied) for this order, if one was made. */
+  async final(orderKey: string): Promise<Outcome | undefined> {
+    const o = await this.store().get<StoredOutcome>(this.decidedKey(orderKey));
+    return o ? fromStored(o) : undefined;
   }
-  /** The current state of a refund request for this order, for the receipt page. Public: no note, no addresses. */
-  status(orderKey: string): { decision: "approved" | "escalated" | "denied" | null; message: string } {
-    const o = this.decided.get(orderKey.toLowerCase());
+  /** The state of a refund request for this order, for the receipt page. Public: no note, no addresses. */
+  async status(orderKey: string): Promise<{ decision: "approved" | "escalated" | "denied" | null; message: string }> {
+    const o = await this.final(orderKey);
     if (!o || o.decision === "blocked") return { decision: null, message: "" };
     return { decision: o.decision, message: o.message };
   }
-  /** The owner settles an escalated request. Overrides the earlier (escalated) answer. */
-  resolve(orderKey: string, o: Outcome) {
-    this.decided.set(orderKey.toLowerCase(), o);
-  }
   /** Remembers approved, escalated and denied decisions. "blocked" (a transient failure) stays retryable. */
-  remember(orderKey: string, o: Outcome) {
-    if (o.decision !== "blocked") this.decided.set(orderKey.toLowerCase(), o);
+  async remember(orderKey: string, o: Outcome): Promise<void> {
+    if (o.decision !== "blocked") await this.store().set(this.decidedKey(orderKey), toStored(o), { ttlSeconds: TTL.decisions });
+  }
+  /** The owner settles an escalated request. Overrides the earlier (escalated) answer. */
+  async resolve(orderKey: string, o: Outcome): Promise<void> {
+    await this.store().set(this.decidedKey(orderKey), toStored(o), { ttlSeconds: TTL.decisions });
+  }
+
+  /**
+   * Atomically marks this order as "being decided now" (SET NX, 2 minute expiry). Exactly one of any number of parallel requests gets
+   * true; the others must not act. Called BEFORE anything is sent, so no refund can start without its guard being recorded.
+   */
+  async claim(orderKey: string): Promise<boolean> {
+    return this.store().setIfAbsent(`claim:${orderKey.toLowerCase()}`, { at: this.now() }, { ttlSeconds: TTL.claim });
+  }
+  async releaseClaim(orderKey: string): Promise<void> {
+    await this.store().del(`claim:${orderKey.toLowerCase()}`);
   }
 }
 

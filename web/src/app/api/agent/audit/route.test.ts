@@ -11,20 +11,22 @@ vi.mock("viem", async (orig) => ({
 }));
 vi.mock("@/lib/env", () => ({ defaultNetwork: { chain: { id: 44005 }, reversa: "0x33648b39DB3Ed349d05337aeFFD40866DDD0f80D" } }));
 vi.mock("@/lib/relayer-server", async () => {
-  const g = await import("@/lib/relay-guard");
+  const g = await import("@/lib/server-guards");
   return { limiter: new g.RateLimiter(), clientIp: () => String(Math.random()) };
 });
 
 import { auditLog } from "@/lib/audit";
+import { setStoreForTests } from "@/lib/store";
+import { failingStore } from "@/lib/store-test-utils";
 import { GET } from "./route";
 
 const SIG = `0x${"11".repeat(64)}1b`;
 const get = (h: Record<string, string> = {}) => GET(new Request("http://x/api/agent/audit", { headers: h }));
 const signed = () => ({ "x-audit-ts": String(Math.floor(Date.now() / 1000)), "x-audit-signature": SIG });
 
-beforeEach(() => {
+beforeEach(async () => {
   m.readContract.mockResolvedValue(OWNER);
-  auditLog.record({ orderKey: `0x${"ab".repeat(32)}`, payer: STRANGER, reason: 1, note: "private note", engine: "rules", decision: "approved", message: "ok" });
+  await auditLog.record({ orderKey: `0x${"ab".repeat(32)}`, payer: STRANGER, reason: 1, note: "private note", engine: "rules", decision: "approved", message: "ok" });
 });
 
 describe("GET /api/agent/audit (owner only)", () => {
@@ -45,5 +47,14 @@ describe("GET /api/agent/audit (owner only)", () => {
     const res = await get(signed());
     expect(res.status).toBe(200);
     expect((await res.json()).entries[0].note).toBe("private note");
+  });
+
+  it("when the shared storage is down it still answers (fail open, read-only): an empty log flagged as unavailable", async () => {
+    m.recovered = OWNER;
+    setStoreForTests(failingStore());
+    const res = await get(signed());
+    setStoreForTests(undefined);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ entries: [], unavailable: true });
   });
 });

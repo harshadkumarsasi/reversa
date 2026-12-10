@@ -38,6 +38,7 @@ export function AuditPanel() {
   const [busy, setBusy] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const proof = useRef<{ ts: number; signature: Hex } | null>(null);
   const reversa = net.reversa;
@@ -57,12 +58,13 @@ export function AuditPanel() {
         proof.current = { ts: now, signature: await signMessage(config, { account: address, message: auditReadMessage(now) }) };
       }
       const res = await fetch("/api/agent/audit", { headers: { "x-audit-ts": String(proof.current.ts), "x-audit-signature": proof.current.signature } });
-      const data = (await res.json().catch(() => ({}))) as { entries?: AuditEntry[]; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { entries?: AuditEntry[]; error?: string; unavailable?: boolean };
       if (!res.ok || !data.entries) {
         proof.current = null;
         throw new Error(data.error ?? "Could not read the decision log.");
       }
       setEntries(data.entries);
+      setUnavailable(Boolean(data.unavailable));
     } catch (e) {
       const message = explain(e);
       setError(message);
@@ -147,7 +149,13 @@ export function AuditPanel() {
             <span>{error}</span>
           </div>
         )}
-        {entries && queue.length === 0 && (
+        {unavailable && (
+          <div className="notice warn" role="status">
+            <strong>The decision log is temporarily unavailable</strong>
+            <span>The shared storage did not answer, so nothing can be shown right now. Refunds already sent are safe on chain. Try Refresh in a minute.</span>
+          </div>
+        )}
+        {entries && !unavailable && queue.length === 0 && (
           <div className="empty">
             <h2>Nothing to review</h2>
             <p>When a refund request is above what the assistant may send, it appears here.</p>
@@ -200,7 +208,7 @@ export function AuditPanel() {
           </button>
         </div>
         <p className="fine">Every request the refund assistant handled, with who decided and why. Customer notes are shown as plain text. This log is kept in the server&apos;s memory only; the refunds themselves are permanent on chain.</p>
-        {entries && entries.length === 0 && (
+        {entries && !unavailable && entries.length === 0 && (
           <div className="empty">
             <h2>No decisions yet</h2>
             <p>When a customer requests a refund, the decision appears here.</p>

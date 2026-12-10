@@ -2,20 +2,21 @@ import { nonceManager, privateKeyToAccount, type PrivateKeyAccount } from "viem/
 import { isHex, type Hex } from "viem";
 import { aevumFork, localAnvil } from "@aevum-kit/aevum";
 import { defaultNetwork } from "./env";
-import { DailyCap, RateLimiter, relayerKeyProblem, Submissions } from "./relay-guard";
+import { relayerKeyProblem } from "./relay-guard";
+import { DailyCap, RateLimiter, Submissions } from "./server-guards";
 
 /**
  * Server-only pieces shared by every route that spends the relayer's gas (/api/relay and /api/settle).
  * One daily cap and one idempotency memory cover both, so the total gas spend is bounded in one place.
  *
- * IN-MEMORY LIMITATION: all of this lives in one server process. On serverless hosts each instance has
- * its own copy and a cold start wipes it. See docs/RELAYER.md.
+ * The limits, the cap and the idempotency memory live in the shared store (lib/store.ts: Upstash Redis on Vercel), so they
+ * hold across instances and cold starts. If the store is down, the routes refuse to send anything (fail closed).
  */
 const LOCAL_CHAINS = [localAnvil.id, aevumFork.id];
 const dailyLimit = Number.parseInt(process.env.RELAYER_DAILY_TX_LIMIT ?? "", 10);
 
 export const limiter = new RateLimiter();
-export const cap = new DailyCap(Number.isFinite(dailyLimit) && dailyLimit > 0 ? dailyLimit : 100);
+export const cap = new DailyCap("relayer", Number.isFinite(dailyLimit) && dailyLimit > 0 ? dailyLimit : 100);
 export const submissions = new Submissions();
 
 // One account for the whole process, so viem's nonce manager can hand out nonces to concurrent requests.

@@ -7,10 +7,12 @@ const m = vi.hoisted(() => ({
 vi.mock("viem", async (orig) => ({ ...(await orig<typeof import("viem")>()), createPublicClient: () => m.pub, createWalletClient: () => m.wallet, http: () => ({}) }));
 vi.mock("@/lib/env", () => ({ defaultNetwork: { chain: { id: 44005 }, reversa: "0x33648b39DB3Ed349d05337aeFFD40866DDD0f80D", hasExplorer: false } }));
 vi.mock("@/lib/relayer-server", async () => {
-  const g = await import("@/lib/relay-guard");
-  return { limiter: new g.RateLimiter(), cap: new g.DailyCap(100), submissions: new g.Submissions(), relayer: () => ({ address: "0xd0B6F74D8D9d0FB1C055C899B4c60404E7cE1451" }), clientIp: () => String(Math.random()) };
+  const g = await import("@/lib/server-guards");
+  return { limiter: new g.RateLimiter(), cap: new g.DailyCap("relayer", 100), submissions: new g.Submissions(), relayer: () => ({ address: "0xd0B6F74D8D9d0FB1C055C899B4c60404E7cE1451" }), clientIp: () => String(Math.random()) };
 });
 
+import { setStoreForTests } from "@/lib/store";
+import { failingStore } from "@/lib/store-test-utils";
 import { POST } from "./route";
 
 const PAYER = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
@@ -102,5 +104,17 @@ describe("POST /api/settle", () => {
       expect((await post(bad)).status).toBe(400);
     }
     expect(m.pub.readContract).not.toHaveBeenCalled();
+  });
+});
+
+describe("when the shared storage is down", () => {
+  it("fails closed: 503 with a clear message, and nothing is sent", async () => {
+    setStoreForTests(failingStore());
+    const res = await post({ orderKey: newKey() });
+    setStoreForTests(undefined);
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toMatch(/temporarily unavailable.*Nothing was sent/);
+    expect(m.wallet.writeContract).not.toHaveBeenCalled();
+    expect(m.pub.simulateContract).not.toHaveBeenCalled();
   });
 });
