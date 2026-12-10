@@ -12,6 +12,7 @@ import { isMatured, isOwnerWallet, toCsv, type Kpis, type LedgerOrder } from "@/
 import { useNetwork } from "@/lib/network";
 import { reversaAbi, type OrderStatus } from "@/lib/reversa-abi";
 import { AgentPanel } from "./AgentPanel";
+import { AuditPanel } from "./AuditPanel";
 import { useLedger } from "./useLedger";
 
 const TONE: Record<OrderStatus, "good" | "warn" | "info" | "neutral"> = { None: "neutral", Held: "good", PartiallyRefunded: "info", Refunded: "info", Settled: "neutral" };
@@ -112,6 +113,8 @@ export function MerchantClient() {
       <section aria-label="Key numbers">{!data ? <KpiSkeleton /> : <KpiGrid k={data.kpis} m={m} symbol={token.symbol} />}</section>
 
       <AgentPanel isOwner={isOwner} />
+
+      {isOwner && <AuditPanel />}
 
       <section className="card stack" aria-label="Orders">
         <div className="row-between">
