@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Reversa} from "../src/Reversa.sol";
 import {MockUSD8} from "../src/mocks/MockUSD8.sol";
 import {Signing} from "./Signing.sol";
+import {console} from "forge-std/console.sol";
 
 /// @dev MockUSD8 that writes down every transfer leaving one watched address (the Reversa
 ///      contract). The handler reads this log after each call to see where money really went.
@@ -83,8 +84,19 @@ contract ReversaHandler is Test {
     uint256 public ghostWindowSpent;
     uint256 public ghostAgentTotal;
 
+    uint256 public badPreviewMismatch; // previewRefund said OK but refund failed, or the reverse
+
     // Call counters, to show the campaign actually exercised each path.
     mapping(bytes32 => uint256) public calls;
+
+    // Coverage ghosts (audit T-1): prove the limits were actually reached, not just configured.
+    uint256 public agentRefundsOk; // successful agent refunds
+    uint256 public perRefundCapHits; // agent refused with code 10
+    uint256 public dailyBudgetExhausted; // agent refused with code 11
+    uint256 public totalBudgetExhausted; // agent refused with code 12
+    uint256 public windowResets; // an agent refund opened a new 24h window
+    uint256 public expiredAgentAttempts; // agent refused with code 3
+    uint256 public settledOrderAttempts; // any refund attempt on a settled order (code 6)
 
     constructor(RecordingUSD8 token_, Reversa rev_) {
         token = token_;
@@ -99,7 +111,8 @@ contract ReversaHandler is Test {
             token.approve(address(rev), type(uint256).max);
         }
         vm.prank(owner);
-        rev.setAgent(agent, uint64(block.timestamp + 30 days), 20e6, 50e6, 400e6);
+        // Small budgets relative to orders (1..100 tUSD8), so the limits are hit regularly.
+        rev.setAgent(agent, uint64(block.timestamp + 2 days), 2e6, 5e6, 12e6);
         ghostWindowStart = rev.windowStart();
     }
 
@@ -181,16 +194,44 @@ contract ReversaHandler is Test {
         if (keys.length == 0) return;
         bytes32 key = keys[keys.length - 1];
         Reversa.Order memory o = rev.orderOf(key);
-        amount = bound(amount, 1, _min(o.amount - o.refunded + 1, rev.perRefundMax() + 1));
+        // Up to twice the per-refund cap: about half the attempts are over it (code 10).
+        amount = bound(amount, 1, _min(o.amount - o.refunded + 1, 2 * rev.perRefundMax() + 1));
         _tryRefund(agent, key, o, amount, reason);
+    }
+
+    /// A hijacked agent's best move: refund the cap again and again until the contract refuses.
+    /// This drives the daily and lifetime budgets to exhaustion.
+    function agentDrain(uint8 reason) external {
+        if (keys.length == 0) return;
+        for (uint256 i = 0; i < 8; i++) {
+            bytes32 key = keys[keys.length - 1 - (i % _min(keys.length, 3))];
+            Reversa.Order memory o = rev.orderOf(key);
+            uint256 left = o.amount - o.refunded;
+            if (left == 0) continue;
+            uint256 amount = _min(left, rev.perRefundMax());
+            if (amount == 0) return;
+            if (!_tryRefund(agent, key, o, amount, reason)) return; // refused: stop, like a real attacker
+        }
     }
 
     function _tryRefund(address caller, bytes32 key, Reversa.Order memory o, uint256 amount, uint8 reason)
         internal
+        returns (bool ok)
     {
+        uint8 code = rev.previewRefund(caller, key, amount);
+        if (code == rev.CODE_ALREADY_SETTLED()) settledOrderAttempts++;
+        if (caller == agent && caller != owner) {
+            if (code == rev.CODE_AGENT_EXPIRED()) expiredAgentAttempts++;
+            else if (code == rev.CODE_PER_REFUND_CAP_EXCEEDED()) perRefundCapHits++;
+            else if (code == rev.CODE_DAILY_BUDGET_EXCEEDED()) dailyBudgetExhausted++;
+            else if (code == rev.CODE_TOTAL_BUDGET_EXCEEDED()) totalBudgetExhausted++;
+        }
+
         token.clearLog();
         vm.prank(caller);
         try rev.refund(key, amount, reason) {
+            ok = true;
+            if (code != 0) badPreviewMismatch++;
             calls[caller == owner ? bytes32("refundOwner") : bytes32("refundAgent")]++;
             if (caller != owner && caller != agent) badUnauthorizedRefund++;
             if (o.settled) badRefundOnSettled++;
@@ -205,8 +246,13 @@ contract ReversaHandler is Test {
 
             ghostRefunded += amount;
             ghostRefundedTo[o.payer] += amount;
-            if (caller == agent && caller != owner) _trackAgentSpend(amount);
-        } catch {}
+            if (caller == agent && caller != owner) {
+                agentRefundsOk++;
+                _trackAgentSpend(amount);
+            }
+        } catch {
+            if (code == 0) badPreviewMismatch++;
+        }
     }
 
     function _min(uint256 a, uint256 b) internal pure returns (uint256) {
@@ -216,6 +262,7 @@ contract ReversaHandler is Test {
     function _trackAgentSpend(uint256 amount) internal {
         if (rev.windowStart() != ghostWindowStart) {
             // The contract opened a new window during this refund.
+            windowResets++;
             ghostWindowStart = rev.windowStart();
             ghostWindowSpent = amount;
         } else {
@@ -266,10 +313,14 @@ contract ReversaHandler is Test {
     }
 
     function setAgent(uint256 perRefund, uint256 daily, uint256 total, uint256 life) external {
-        perRefund = bound(perRefund, 1, 40e6);
-        daily = bound(daily, 1, 80e6);
-        total = bound(total, 1, 300e6);
-        life = bound(life, 1 hours, 10 days);
+        // Rare (a quarter of the calls): each setAgent refills both budgets, which would
+        // otherwise stop them from ever running out.
+        if (life % 4 != 0) return;
+        // Small relative to orders of 1..100 tUSD8, so caps and budgets are reached.
+        perRefund = bound(perRefund, 0.5e6, 5e6);
+        daily = bound(daily, 2e6, 15e6);
+        total = bound(total, 3e6, 20e6);
+        life = bound(life, 1 hours, 2 days); // short, so the agent also expires regularly
         vm.prank(owner);
         rev.setAgent(agent, uint64(block.timestamp + life), perRefund, daily, total);
         ghostWindowStart = rev.windowStart();
@@ -321,7 +372,7 @@ contract ReversaInvariantTest is Test {
         token.watch(address(rev));
         h = new ReversaHandler(token, rev);
 
-        bytes4[] memory selectors = new bytes4[](12);
+        bytes4[] memory selectors = new bytes4[](13);
         selectors[0] = h.pay.selector;
         selectors[1] = h.payGasless.selector;
         selectors[2] = h.refund.selector;
@@ -334,6 +385,7 @@ contract ReversaInvariantTest is Test {
         selectors[9] = h.setFee.selector;
         selectors[10] = h.setHold.selector;
         selectors[11] = h.agentRefund.selector;
+        selectors[12] = h.agentDrain.selector;
         targetSelector(FuzzSelector({addr: address(h), selectors: selectors}));
         targetContract(address(h));
     }
@@ -417,4 +469,82 @@ contract ReversaInvariantTest is Test {
         assertEq(h.badSettleTransfers(), 0, "settle paid an unexpected address");
         assertLe(h.ghostFees() * 10_000, h.ghostSettledNet() * 500, "total fees > 5%");
     }
+
+    // Extra: previewRefund predicted the outcome of every refund attempt in the campaign.
+    function invariant_8_previewAlwaysPredictsRefund() public view {
+        assertEq(h.badPreviewMismatch(), 0);
+    }
+
+    // ------------------------------------------------------------ campaign coverage (audit T-1)
+    //
+    // Contract state is reset between runs, so totals are carried across runs in process env vars
+    // (vm.setEnv). From run 128 on, after every run, the totals are checked against minimums that
+    // grow with the number of runs. If the handler ever stops reaching a limit, this fails.
+    // The minimums are about a third of what was measured (see PROGRESS.md), so random seeds
+    // don't cause flaky failures.
+
+    uint256 constant CHECK_EVERY = 64;
+
+    function _add(string memory k, uint256 v) internal returns (uint256 t) {
+        k = string.concat("REVERSA_INV_", k);
+        t = vm.envOr(k, uint256(0)) + v;
+        vm.setEnv(k, vm.toString(t));
+    }
+
+    function afterInvariant() public {
+        uint256 runs = _add("RUNS", 1);
+        uint256 agentOk = _add("AGENT_OK", h.agentRefundsOk());
+        uint256 capHits = _add("CAP", h.perRefundCapHits());
+        uint256 daily = _add("DAILY", h.dailyBudgetExhausted());
+        uint256 total = _add("TOTAL", h.totalBudgetExhausted());
+        uint256 resets = _add("RESETS", h.windowResets());
+        uint256 expired = _add("EXPIRED", h.expiredAgentAttempts());
+        uint256 settled = _add("SETTLED", h.settledOrderAttempts());
+        // Logged every run; Foundry shows the last run's output, i.e. the campaign totals.
+        console.log(
+            string.concat(
+                "coverage after ", vm.toString(runs), " runs: agentRefundsOk=", vm.toString(agentOk),
+                " perRefundCapHits=", vm.toString(capHits), " dailyBudgetExhausted=", vm.toString(daily)
+            )
+        );
+        console.log(
+            string.concat(
+                "  totalBudgetExhausted=", vm.toString(total), " windowResets=", vm.toString(resets),
+                " expiredAgentAttempts=", vm.toString(expired), " settledOrderAttempts=", vm.toString(settled)
+            )
+        );
+        if (runs >= 2 * CHECK_EVERY) _checkCoverage(runs, agentOk, capHits, daily, total, resets, expired, settled);
+    }
+
+    function _checkCoverage(
+        uint256 runs,
+        uint256 agentOk,
+        uint256 capHits,
+        uint256 daily,
+        uint256 total,
+        uint256 resets,
+        uint256 expired,
+        uint256 settled
+    ) internal pure {
+        // Minimums per 64 runs, set from the measured campaign.
+        uint256 k = runs / CHECK_EVERY;
+        assertGe(agentOk, k * MIN_AGENT_OK, "coverage: too few successful agent refunds");
+        assertGe(capHits, k * MIN_CAP, "coverage: per-refund cap rarely hit");
+        assertGe(daily, k * MIN_DAILY, "coverage: daily budget rarely exhausted");
+        assertGe(total, k * MIN_TOTAL, "coverage: lifetime budget rarely exhausted");
+        assertGe(resets, k * MIN_RESETS, "coverage: 24h window rarely reset");
+        assertGe(expired, k * MIN_EXPIRED, "coverage: expired agent rarely tried");
+        assertGe(settled, k * MIN_SETTLED, "coverage: settled orders rarely tried");
+    }
+
+    // Measured worst case over 8 seeds, per 257 runs: agentRefundsOk 2155, perRefundCapHits 40,
+    // dailyBudgetExhausted 153, totalBudgetExhausted 27, windowResets 42, expiredAgentAttempts 844,
+    // settledOrderAttempts 181. Minimums below are per 64 runs, roughly a third of that.
+    uint256 constant MIN_AGENT_OK = 150;
+    uint256 constant MIN_CAP = 3;
+    uint256 constant MIN_DAILY = 12;
+    uint256 constant MIN_TOTAL = 2;
+    uint256 constant MIN_RESETS = 3;
+    uint256 constant MIN_EXPIRED = 60;
+    uint256 constant MIN_SETTLED = 15;
 }
