@@ -28,7 +28,8 @@ export function safeStorage(): Storage | undefined {
   }
 }
 
-export function readStoredTheme(storage: Pick<Storage, "getItem"> | undefined = safeStorage()): Theme | null {
+/** Pass `null` for "no storage available". (Leaving the argument out means the browser's localStorage.) */
+export function readStoredTheme(storage: Pick<Storage, "getItem"> | null | undefined = safeStorage()): Theme | null {
   try {
     return storage ? parseTheme(storage.getItem(THEME_KEY)) : null;
   } catch {
@@ -37,7 +38,7 @@ export function readStoredTheme(storage: Pick<Storage, "getItem"> | undefined = 
 }
 
 /** Returns false when the choice could not be saved (it still applies for this page view). */
-export function storeTheme(theme: Theme, storage: Pick<Storage, "setItem"> | undefined = safeStorage()): boolean {
+export function storeTheme(theme: Theme, storage: Pick<Storage, "setItem"> | null | undefined = safeStorage()): boolean {
   try {
     if (!storage) return false;
     storage.setItem(THEME_KEY, theme);
