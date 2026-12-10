@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
-import { BaseError, createPublicClient, createWalletClient, http, isHex, type Hex } from "viem";
-import { nonceManager, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
-import { aevumFork, localAnvil } from "@aevum-kit/aevum";
+import { BaseError, createPublicClient, createWalletClient, http } from "viem";
 import { defaultNetwork } from "@/lib/env";
 import { explain } from "@/lib/errors";
-import { DailyCap, parseRelayRequest, RateLimiter, relayerKeyProblem, Submissions } from "@/lib/relay-guard";
+import { parseRelayRequest } from "@/lib/relay-guard";
+import { cap, clientIp, limiter, relayer, submissions } from "@/lib/relayer-server";
 import { computeOrderKey } from "@/lib/reversa";
 import { reversaAbi } from "@/lib/reversa-abi";
 
@@ -31,44 +30,8 @@ export const runtime = "nodejs";
 
 const PER_IP_PER_MINUTE = 10;
 const PER_PAYER_PER_MINUTE = 3;
-const dailyLimit = Number.parseInt(process.env.RELAYER_DAILY_TX_LIMIT ?? "", 10);
-const DAILY_TX_LIMIT = Number.isFinite(dailyLimit) && dailyLimit > 0 ? dailyLimit : 100;
 /** A sent transaction that never shows up on chain is forgotten after this long, so a retry can go through. */
 const UNCONFIRMED_TTL_MS = 3 * 60_000;
-const LOCAL_CHAINS = [localAnvil.id, aevumFork.id];
-
-const limiter = new RateLimiter();
-const cap = new DailyCap(DAILY_TX_LIMIT);
-const submissions = new Submissions();
-
-// One account for the whole process, so viem's nonce manager can hand out nonces to concurrent requests.
-let cachedAccount: PrivateKeyAccount | null | undefined;
-function relayer(): PrivateKeyAccount | undefined {
-  if (cachedAccount !== undefined) return cachedAccount ?? undefined;
-  const raw = process.env.RELAYER_PRIVATE_KEY?.trim();
-  const key = (raw?.startsWith("0x") ? raw : `0x${raw ?? ""}`) as Hex;
-  cachedAccount = raw && isHex(key) && key.length === 66 ? privateKeyToAccount(key, { nonceManager }) : null;
-  if (cachedAccount) {
-    const problem = relayerKeyProblem(cachedAccount.address, defaultNetwork.chain.id, LOCAL_CHAINS);
-    if (problem) {
-      console.error(`[relay] ${problem}`);
-      cachedAccount = null;
-    }
-  }
-  return cachedAccount ?? undefined;
-}
-
-/**
- * The caller's IP. Clients can write any X-Forwarded-For they like, so never trust its first entry.
- * Set TRUSTED_IP_HEADER to the header your host sets itself. Otherwise this uses the entry your own proxy appended last.
- */
-function clientIp(req: Request): string {
-  const trusted = process.env.TRUSTED_IP_HEADER?.trim().toLowerCase();
-  if (trusted) return req.headers.get(trusted)?.split(",")[0]?.trim() || "unknown";
-  const xff = req.headers.get("x-forwarded-for");
-  if (xff) return xff.split(",").at(-1)?.trim() || "unknown";
-  return req.headers.get("x-real-ip")?.trim() || "unknown";
-}
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 

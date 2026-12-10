@@ -139,6 +139,27 @@ export function ReceiptClient({ orderKey }: { orderKey: Hex }) {
   const tick = useTick();
   const snap = q.data;
 
+  const [releasing, setReleasing] = useState(false);
+  /** Asks the relayer to send Reversa.settle. Anyone may do this once the hold window is over. */
+  async function releaseFunds() {
+    setReleasing(true);
+    try {
+      const res = await fetch("/api/settle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderKey }) });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; results?: { ok: boolean; error?: string; hash?: Hex; status?: string }[] };
+      const r = data.results?.[0];
+      if (!res.ok || !r || !r.ok) {
+        toast.show({ kind: "error", title: "Could not release the funds", body: r?.error ?? data.error ?? "Please try again in a moment." });
+      } else {
+        toast.show({ kind: "success", title: r.status === "settled" ? "Already released" : "Release sent", body: "The shop is being paid. This page updates by itself.", href: r.hash && net.hasExplorer ? txUrl(r.hash) : undefined });
+        void q.refetch();
+      }
+    } catch {
+      toast.show({ kind: "error", title: "Could not reach the server", body: "Check your connection and try again." });
+    } finally {
+      setReleasing(false);
+    }
+  }
+
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(window.location.href);
@@ -198,6 +219,7 @@ export function ReceiptClient({ orderKey }: { orderKey: Hex }) {
   const m = (v: bigint) => money(v, token.decimals);
   const stillHeld = snap.order.amount - snap.order.refunded;
   const live = !view.terminal;
+  const canRelease = (snap.status === "Held" || snap.status === "PartiallyRefunded") && view.remaining === 0;
 
   return (
     <Shell>
@@ -221,6 +243,16 @@ export function ReceiptClient({ orderKey }: { orderKey: Hex }) {
             ) : null
           ) : null}
         </div>
+        {canRelease && (
+          <div className="notice info">
+            <strong>The hold window is over</strong>
+            <span>Anyone can release the payment to the shop now. It costs you nothing.</span>
+            <button type="button" className="btn small" style={{ alignSelf: "flex-start", marginTop: 8 }} onClick={releaseFunds} disabled={releasing} aria-busy={releasing}>
+              {releasing && <span className="spinner" aria-hidden="true" />}
+              {releasing ? "Releasing…" : "Release funds"}
+            </button>
+          </div>
+        )}
         <dl className="amounts">
           <div className="amount-box">
             <dt>Paid</dt>

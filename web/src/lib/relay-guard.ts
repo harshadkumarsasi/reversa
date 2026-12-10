@@ -184,3 +184,41 @@ export class Submissions {
     this.map.delete(key);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Settle (release funds)
+// ---------------------------------------------------------------------------
+
+export const MAX_SETTLE_BATCH = 10;
+
+/** Request body for /api/settle: one order key, or up to MAX_SETTLE_BATCH of them. */
+export function parseSettleRequest(body: unknown): { ok: true; orderKeys: Hex[] } | { ok: false; error: string } {
+  if (!body || typeof body !== "object") return { ok: false, error: "Malformed request." };
+  const b = body as Record<string, unknown>;
+  const list = Array.isArray(b.orderKeys) ? b.orderKeys : b.orderKey !== undefined ? [b.orderKey] : [];
+  if (list.length === 0) return { ok: false, error: "Malformed request." };
+  if (list.length > MAX_SETTLE_BATCH) return { ok: false, error: `At most ${MAX_SETTLE_BATCH} orders can be released at once.` };
+  if (!list.every(isBytes32)) return { ok: false, error: "Malformed request." };
+  return { ok: true, orderKeys: [...new Set(list.map((k) => (k as string).toLowerCase() as Hex))] };
+}
+
+export interface SettleOrder {
+  payer: string;
+  amount: bigint;
+  refunded: bigint;
+  releaseAt: bigint;
+  settled: boolean;
+}
+
+/**
+ * Whether `settle` would succeed right now, in the contract's own order of checks
+ * (OrderNotFound, AlreadySettled, HoldWindowOpen, NothingToSettle). Returns the error name, or null if it can go ahead.
+ * The relayer checks this before it simulates, so a wasted call costs nothing.
+ */
+export function settleBlocker(order: SettleOrder, chainNow: bigint): "OrderNotFound" | "AlreadySettled" | "HoldWindowOpen" | "NothingToSettle" | null {
+  if (/^0x0{40}$/.test(order.payer)) return "OrderNotFound";
+  if (order.settled) return "AlreadySettled";
+  if (chainNow < order.releaseAt) return "HoldWindowOpen";
+  if (order.amount - order.refunded === 0n) return "NothingToSettle";
+  return null;
+}
