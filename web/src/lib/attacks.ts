@@ -50,6 +50,8 @@ export interface Scenario {
   spec: AttackSpec;
   /** The real order used, or null when no order is in the right state yet. */
   order: LedgerOrder | null;
+  /** True for the checks that only mean something on an order still inside its hold window (stranger, above the cap, more than paid). */
+  needsLive: boolean;
   role: Role | null;
   caller: Address;
   amount: bigint;
@@ -63,24 +65,33 @@ export interface ScenarioInput {
   perRefundMax: bigint;
 }
 
-/** Picks a real order and an amount for each attack. Prefers an order in the state the attack needs. */
+/** The checks that need an order still inside its hold window. On any other order an earlier check fires and hides the real one. */
+export const LIVE_ONLY: ReadonlySet<AttackId> = new Set(["stranger", "above-cap", "above-paid"]);
+
+/**
+ * Picks a real order and an amount for each attack.
+ *  - stranger / above the cap / more than paid: ONLY an order younger than its hold window (read from the events). If there is
+ *    none, the order is null and the page says so, instead of showing a settled order's unrelated "already settled".
+ *  - after the window / after the shop was paid / already refunded: the order state the card is really about, never a live order.
+ */
 export function buildScenarios(i: ScenarioInput): Scenario[] {
   const withRole = i.orders.map((o) => ({ o, role: roleOf(o, i.chainNow) }));
-  const pick = (needs: AttackSpec["needs"], prefer?: (x: { o: OrderState; role: Role }) => boolean) => {
-    const pool = needs === "any" ? withRole : withRole.filter((x) => x.role === needs);
-    return (prefer && pool.find(prefer)) ?? pool[0] ?? null;
+  const first = (...roles: Role[]) => {
+    for (const r of roles) {
+      const hit = withRole.find((x) => x.role === r);
+      if (hit) return hit;
+    }
+    return null;
   };
   return ATTACKS.map((spec) => {
-    // To reach the per-refund check the order must be live and at least as large as the cap, so prefer such an order.
-    const prefer = spec.id === "above-cap" ? (x: { o: OrderState; role: Role }) => x.role === "live" && x.o.order.amount > i.perRefundMax : undefined;
-    // Prefer an order in the state the attack needs. If there is none right now, use any real order: the contract then stops it at an
-    // earlier check (shown on the card), which is still a real refusal of the same attack.
-    const found =
-      spec.id === "stranger"
-        ? (pick("live") ?? pick("any"))
-        : spec.id === "after-window"
-          ? (pick("matured") ?? pick("settled") ?? pick("refunded"))
-          : (pick(spec.needs, prefer) ?? pick("any"));
+    let found: { o: OrderState; role: Role } | null;
+    if (spec.id === "above-cap") {
+      // To reach the per-refund check the order must be live and at least as large as the cap, so prefer such an order.
+      found = withRole.find((x) => x.role === "live" && x.o.order.amount > i.perRefundMax) ?? first("live");
+    } else if (LIVE_ONLY.has(spec.id)) found = first("live");
+    else if (spec.id === "after-window") found = first("matured", "settled", "refunded");
+    else if (spec.id === "after-settle") found = first("settled");
+    else found = first("refunded");
     const order = found?.o.order ?? null;
     let amount = 1n;
     if (order) {
@@ -88,9 +99,13 @@ export function buildScenarios(i: ScenarioInput): Scenario[] {
       else if (spec.id === "above-paid") amount = order.amount + 1n;
       else if (spec.id === "after-window") amount = order.amount - order.refunded > 0n ? order.amount - order.refunded : 1n;
     }
-    return { spec, order, role: found?.role ?? null, caller: spec.caller === "agent" ? i.agent : i.stranger, amount };
+    return { spec, order, needsLive: LIVE_ONLY.has(spec.id), role: found?.role ?? null, caller: spec.caller === "agent" ? i.agent : i.stranger, amount };
   });
 }
+
+/** Can this wallet afford the 0.05 tUSD8 pin that creates a live order? (50_000 base units, 6 decimals.) */
+export const PIN_PRICE_UNITS = 50_000n;
+export const hasFunds = (balance: bigint | undefined, price: bigint = PIN_PRICE_UNITS): boolean => balance !== undefined && balance >= price;
 
 export interface Verdict {
   /** Blocked by the contract (green), or, if it were ever allowed, a failure (red). */

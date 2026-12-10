@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ATTACKS, buildScenarios, hasRecipient, judge, parseEvidence, roleOf, signatureOf, type OrderState } from "./attacks";
+import { ATTACKS, buildScenarios, hasFunds, hasRecipient, judge, parseEvidence, PIN_PRICE_UNITS, roleOf, signatureOf, type OrderState } from "./attacks";
 import { describeRefundCode, REFUND_CODE_ERRORS } from "./errors";
 import type { LedgerOrder } from "./ledger";
 import { reversaAbi } from "./reversa-abi";
@@ -59,15 +59,57 @@ describe("attack scenarios from real orders", () => {
     expect(by("after-window").amount).toBe(50_000n);
   });
 
-  it("falls back to any real order when none is in the ideal state (the contract then stops it at an earlier check)", () => {
-    const only = buildScenarios({ ...input, orders: [orders[2]] }); // just one settled order
-    for (const s of only) expect(s.order?.orderKey).toBe(orders[2].order.orderKey);
-    expect(only.find((s) => s.spec.id === "above-paid")!.amount).toBe(100_001n);
-    expect(only.find((s) => s.spec.id === "after-window")!.role).toBe("settled");
+  it("stranger, above the cap and more than paid use ONLY a live order", () => {
+    for (const id of ["stranger", "above-cap", "above-paid"]) {
+      const s = by(id);
+      expect(s.needsLive).toBe(true);
+      expect(s.role).toBe("live");
+      expect(s.order?.orderKey).toBe(orders[0].order.orderKey);
+    }
   });
 
-  it("says so (null order) only when there are no real orders at all", () => {
+  it("with no live order those three cards have no order, and no settled order is borrowed", () => {
+    const none = buildScenarios({ ...input, orders: [orders[1], orders[2], orders[3]] }); // matured, settled, refunded
+    for (const id of ["stranger", "above-cap", "above-paid"]) {
+      const s = none.find((x) => x.spec.id === id)!;
+      expect(s.order).toBeNull();
+      expect(s.needsLive).toBe(true);
+    }
+  });
+
+  it("the settled-order cards stay on settled and refunded orders, never a live one", () => {
+    const onlyLive = buildScenarios({ ...input, orders: [orders[0]] });
+    for (const id of ["after-window", "after-settle", "fully-refunded"]) {
+      const s = onlyLive.find((x) => x.spec.id === id)!;
+      expect(s.order).toBeNull();
+      expect(s.needsLive).toBe(false);
+    }
+    expect(by("after-settle").role).toBe("settled");
+    expect(by("fully-refunded").role).toBe("refunded");
+    expect(by("after-window").role).toBe("matured");
+  });
+
+  it("after the window uses a matured order, then a settled one, then a refunded one", () => {
+    expect(buildScenarios({ ...input, orders: [orders[2], orders[3]] }).find((x) => x.spec.id === "after-window")!.role).toBe("settled");
+    expect(buildScenarios({ ...input, orders: [orders[3]] }).find((x) => x.spec.id === "after-window")!.role).toBe("refunded");
+  });
+
+  it("a live order smaller than the cap is still used for the cap card (the contract says which check fires)", () => {
+    const small = buildScenarios({ ...input, orders: [{ order: mk(9, 50_000n, "Held"), releaseAt: 9000n }] });
+    expect(small.find((x) => x.spec.id === "above-cap")!.order?.amount).toBe(50_000n);
+  });
+
+  it("says so (null order) when there are no real orders at all", () => {
     expect(buildScenarios({ ...input, orders: [] }).every((s) => s.order === null)).toBe(true);
+  });
+
+  it("offers the pin only to a wallet that can pay 0.05 tUSD8", () => {
+    expect(hasFunds(50_000n)).toBe(true);
+    expect(hasFunds(10_000_000n)).toBe(true);
+    expect(hasFunds(49_999n)).toBe(false);
+    expect(hasFunds(0n)).toBe(false);
+    expect(hasFunds(undefined)).toBe(false);
+    expect(PIN_PRICE_UNITS).toBe(50_000n);
   });
 
   it("every expected code is a real previewRefund code with a plain message", () => {
