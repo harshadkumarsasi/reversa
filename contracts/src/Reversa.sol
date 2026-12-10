@@ -131,6 +131,8 @@ contract Reversa is ReentrancyGuard {
     error AlreadyPaid();
     error HoldWindowOpen();
     error NothingToSettle();
+    /// @dev Payout or fee recipient set to this contract: settled money would be locked for good.
+    error SelfRecipient();
 
     // ------------------------------------------------------------------
     // Constructor
@@ -146,6 +148,7 @@ contract Reversa is ReentrancyGuard {
     ) {
         if (address(token_) == address(0) || owner_ == address(0)) revert ZeroAddress();
         if (payout_ == address(0) || feeRecipient_ == address(0)) revert ZeroAddress();
+        if (payout_ == address(this) || feeRecipient_ == address(this)) revert SelfRecipient();
         if (feeBps_ > MAX_FEE_BPS) revert FeeTooHigh();
         _checkHoldSeconds(holdSeconds_);
 
@@ -287,6 +290,7 @@ contract Reversa is ReentrancyGuard {
     function setFee(uint16 bps, address recipient) external onlyOwner {
         if (bps > MAX_FEE_BPS) revert FeeTooHigh();
         if (recipient == address(0)) revert ZeroAddress();
+        if (recipient == address(this)) revert SelfRecipient();
         feeBps = bps;
         feeRecipient = recipient;
         _emitConfig();
@@ -294,6 +298,7 @@ contract Reversa is ReentrancyGuard {
 
     function setPayout(address payout_) external onlyOwner {
         if (payout_ == address(0)) revert ZeroAddress();
+        if (payout_ == address(this)) revert SelfRecipient();
         payout = payout_;
         _emitConfig();
     }

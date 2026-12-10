@@ -668,34 +668,27 @@ contract ReversaTest is Test {
     }
 
     /// previewRefund always predicts the real call: same code on failure, 0 on success.
+    /// Covers (audit T-2): revoked agent, paused, expired agent (expiry fuzzed), already-settled
+    /// order, and the 24h window reset (long hold + up to 3 days elapsed, after the agent has
+    /// spent, so a refusal can turn into OK or into a different code once the window resets).
+    /// forge-config: default.fuzz.runs = 1024
     function testFuzz_previewMatchesRefund(
         uint8 who,
         uint256 amount,
         uint256 elapsed,
         uint256 priorRefund,
-        uint8 flags // bit 0 pause, bit 1 revoke, bit 2 missing order, bit 3 agent spends first
+        uint256 expiryOffset,
+        uint8 flags
     ) public {
-        bytes32 key = _payDefault();
-        vm.prank(owner);
-        // Lifetime budget below the daily one, so code 12 is reachable too.
-        rev.setAgent(agent, expiry, PER_REFUND, DAILY, 25e6);
-        if (flags & 8 != 0) {
-            vm.prank(agent);
-            rev.refund(key, 15e6, 0);
-        }
-        priorRefund = bound(priorRefund, 0, PRICE - rev.orderOf(key).refunded);
-        if (priorRefund > 0) {
-            vm.prank(owner);
-            rev.refund(key, priorRefund, 0);
-        }
-        vm.startPrank(owner);
-        if (flags & 1 != 0) rev.pause();
-        if (flags & 2 != 0) rev.revokeAgent();
-        vm.stopPrank();
-        vm.warp(block.timestamp + bound(elapsed, 0, 2 * HOLD));
-        amount = bound(amount, 0, PRICE + 1);
-        if (flags & 4 != 0) key = keccak256("missing");
-        address caller = [owner, agent, stranger][who % 3];
+        // flags: bits 0+6 pause (1/4), bits 1+7 revoke (1/4), bits 2+6+7 missing order (1/8),
+        //        bit 3 agent spends first, bit 4 long hold (2 days), bit 5 without bit 4: settle first.
+        bytes32 key = _previewScenario(priorRefund, expiryOffset, flags);
+        // Long hold: up to 3 days (window reset, expiry). Short hold: up to 2 x hold (both sides of it).
+        vm.warp(block.timestamp + bound(elapsed, 0, flags & 16 != 0 ? 3 days : 2 * HOLD));
+        // Two thirds of the time in the agent's range, where codes 8, 10, 11 and 12 live.
+        amount = amount % 3 == 0 ? bound(amount, 0, PRICE + 1) : bound(amount, 0, PER_REFUND + 1e6);
+        if (flags & 0xC4 == 0xC4) key = keccak256("missing");
+        address caller = [owner, agent, agent, stranger][who % 4];
 
         uint8 code = rev.previewRefund(caller, key, amount);
         vm.prank(caller);
@@ -705,6 +698,39 @@ contract ReversaTest is Test {
             vm.expectRevert(_selectorFor(code));
             rev.refund(key, amount, 0);
         }
+    }
+
+    function _previewScenario(uint256 priorRefund, uint256 expiryOffset, uint8 flags)
+        internal
+        returns (bytes32 key)
+    {
+        if (flags & 16 != 0) {
+            vm.prank(owner);
+            rev.setHoldSeconds(2 days); // the order outlives a 24h budget window
+        }
+        key = _payDefault();
+        // Lifetime budget (25) below the daily one (30), so code 12 is reachable too.
+        vm.prank(owner);
+        rev.setAgent(agent, uint64(block.timestamp + bound(expiryOffset, 1, 3 days)), PER_REFUND, DAILY, 25e6);
+        if (flags & 8 != 0) {
+            vm.prank(agent);
+            rev.refund(key, 15e6, 0); // window 15/30, lifetime 15/25
+        }
+        // Half the time no earlier owner refund, so the order still has room for the agent.
+        priorRefund = priorRefund % 2 == 0 ? 0 : bound(priorRefund, 0, PRICE - rev.orderOf(key).refunded);
+        if (priorRefund > 0) {
+            vm.prank(owner);
+            rev.refund(key, priorRefund, 0);
+        }
+        if (flags & 0x30 == 0x20) {
+            Reversa.Order memory o = rev.orderOf(key);
+            vm.warp(o.releaseAt);
+            if (o.amount > o.refunded) rev.settle(key);
+        }
+        vm.startPrank(owner);
+        if (flags & 0x41 == 0x41) rev.pause();
+        if (flags & 0x82 == 0x82) rev.revokeAgent();
+        vm.stopPrank();
     }
 
     // ================================================================
@@ -850,6 +876,37 @@ contract ReversaTest is Test {
         assertEq(rev.feeRecipient(), f2);
         assertEq(rev.holdSeconds(), 60);
         assertFalse(rev.paused());
+    }
+
+    // Audit L-4: payout or fee recipient = this contract would lock settled money for good.
+    function test_setPayout_rejectsSelf() public {
+        vm.prank(owner);
+        vm.expectRevert(Reversa.SelfRecipient.selector);
+        rev.setPayout(address(rev));
+        assertEq(rev.payout(), payout);
+    }
+
+    function test_setFee_rejectsSelfRecipient() public {
+        vm.prank(owner);
+        vm.expectRevert(Reversa.SelfRecipient.selector);
+        rev.setFee(100, address(rev));
+        assertEq(rev.feeRecipient(), feeRecipient);
+    }
+
+    function test_constructor_rejectsSelfRecipient() public {
+        IERC20 t = IERC20(address(token));
+        // The address the next `new Reversa(...)` from this test contract will get.
+        address next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+        vm.expectRevert(Reversa.SelfRecipient.selector);
+        new Reversa(t, owner, next, HOLD, FEE_BPS, feeRecipient);
+
+        next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+        vm.expectRevert(Reversa.SelfRecipient.selector);
+        new Reversa(t, owner, payout, HOLD, FEE_BPS, next);
+
+        // Sanity: the prediction is right (a valid deploy lands exactly there).
+        next = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
+        assertEq(address(new Reversa(t, owner, payout, HOLD, FEE_BPS, feeRecipient)), next);
     }
 
     function test_setters_validation() public {
