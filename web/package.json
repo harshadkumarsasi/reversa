@@ -23,9 +23,14 @@
     "wagmi": "2.19.5"
   },
   "devDependencies": {
+    "@testing-library/dom": "10",
+    "@testing-library/react": "16",
+    "@testing-library/user-event": "14",
     "@types/node": "^22.10.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "jsdom": "26",
+    "playwright-core": "1.52.0",
     "typescript": "5.9.3",
     "vitest": "3.2.4"
   }

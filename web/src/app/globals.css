@@ -89,20 +89,30 @@ main.narrow { max-width: 720px; }
 }
 
 .topbar { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
-.topbar .shell { display: flex; align-items: center; gap: var(--sp-4) var(--sp-5); min-height: 64px; flex-wrap: wrap; padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
-.brand { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text); text-decoration: none; }
+.topbar-row { display: flex; align-items: center; gap: var(--sp-4) var(--sp-5); min-height: 64px; padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
+.brand { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text); text-decoration: none; border-radius: var(--radius-sm); flex: 0 0 auto; }
 .brand:hover { color: var(--text); }
 .brand svg { display: block; }
 .brand-name { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-lg); letter-spacing: -0.02em; }
-.nav { display: flex; gap: var(--sp-1); flex: 1 1 auto; }
-.nav a { padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); text-decoration: none; color: var(--text-muted); font-weight: 500; font-size: var(--fs-sm); }
-.nav a:hover { color: var(--text); background: var(--surface-2); }
-.nav a[aria-current="page"] { color: var(--brand-ink); background: var(--brand-soft); }
-@media (max-width: 520px) {
-  .topbar .shell { flex-wrap: nowrap; }
-  .nav { display: none; }
+.nav { display: flex; gap: var(--sp-1); flex: 1 1 auto; min-width: 0; }
+.nav a, .nav-panel a { padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); text-decoration: none; color: var(--text-muted); font-weight: 500; font-size: var(--fs-sm); white-space: nowrap; }
+.nav a:hover, .nav-panel a:hover { color: var(--text); background: var(--surface-2); }
+.nav a[aria-current="page"], .nav-panel a[aria-current="page"] { color: var(--brand-ink); background: var(--brand-soft); }
+.nav a:focus-visible, .nav-panel a:focus-visible, .menu-btn:focus-visible, .theme-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.topbar-end { display: flex; align-items: center; gap: var(--sp-2); margin-left: auto; flex: 0 0 auto; }
+.menu-btn, .theme-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--text-2); cursor: pointer; padding: 0; }
+.menu-btn:hover, .theme-btn:hover { background: var(--surface-2); color: var(--text); }
+.menu-btn { display: none; }
+.nav-panel { border-top: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); }
+.nav-panel[hidden] { display: none; }
+.nav-panel .shell { display: flex; flex-direction: column; gap: var(--sp-1); padding-top: var(--sp-3); padding-bottom: var(--sp-3); }
+.nav-panel a { display: flex; align-items: center; min-height: 44px; font-size: var(--fs-base); }
+@media (min-width: 721px) { .nav-panel { display: none; } }
+@media (max-width: 720px) {
+  .nav-desktop { display: none; }
+  .menu-btn { display: inline-flex; }
+  .topbar-row { gap: var(--sp-3); }
 }
-.topbar-end { display: flex; align-items: center; gap: var(--sp-3); margin-left: auto; }
 
 .footer { border-top: 1px solid var(--line); background: var(--surface); }
 .footer .shell { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-3) var(--sp-5); padding-top: var(--sp-5); padding-bottom: var(--sp-5); font-size: var(--fs-sm); color: var(--text-muted); }

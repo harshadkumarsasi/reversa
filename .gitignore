@@ -18,3 +18,4 @@ contracts/broadcast/
 
 # Claude Code local settings and session data
 .claude/
+web/.screenshots/
