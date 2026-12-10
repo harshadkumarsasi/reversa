@@ -10,13 +10,15 @@
 # HOW TO RUN (you run it, nobody else): see the "Before you run" block printed by `--plan`, or README/PROGRESS.
 #   export AGENT_PRIVATE_KEY=...      # the agent's key, the one whose address is the on-chain agent
 #   export RELAYER_PRIVATE_KEY=...    # any funded key that is NOT the owner and NOT the agent (acts as "the stranger")
-#   script/evidence/attacks.sh --plan # prints the plan and exits. Sends nothing, reads no keys.
+#   script/evidence/attacks.sh --plan            # prints the plan and exits. Sends nothing, reads no keys.
+#   script/evidence/attacks.sh --check-keystore  # self-test: unlocks the owner keystore, prints its address, exits. Sends nothing.
+#   KEYSTORE_ACCOUNT=name  (optional)            # the Foundry keystore to use for the owner. Default: aevum-deployer.
 #   script/evidence/attacks.sh        # asks for confirmation, then for the owner keystore password
 #
 # SECRETS: the two private keys come ONLY from environment variables you export in your own shell. This script
-# never reads a file for a secret and never writes one. The owner signs with the Foundry keystore. Its password is read once, silently, into
-# a shell variable that is NOT exported, and is handed to `cast` through a pipe (process substitution), so it is never in an argument, an environment
-# variable or a file. Honest limit: `cast` has no environment-variable form for a raw key, so for the few seconds each transaction takes,
+# never reads a file for a secret and never writes one. The owner signs with the Foundry keystore. Its password is read once with `IFS= read -rs` (exactly as typed: no trimming, no backslash handling, no echo) into
+# a shell variable that is NOT exported, and is handed to `cast` with `printf '%s'` through a pipe (process substitution), so it is never in an argument, an
+# environment variable or a file. Honest limit: `cast` has no environment-variable form for a raw key, so for the few seconds each transaction takes,
 # the agent/relayer key is in that `cast` process's argument list (visible to the same user's `ps`). Use testnet-only keys, on your own machine.
 #
 # Needs: cast (Foundry), python3, a terminal. Works with macOS bash 3.2.
@@ -101,6 +103,35 @@ EOF
 
 if [[ "${1:-}" == "--plan" ]]; then print_plan; exit 0; fi
 
+# ------------------------------------------------------------------ keystore password handling
+# Read: `IFS= read -rs` keeps the password EXACTLY as typed: IFS= stops leading/trailing spaces being trimmed, -r stops backslashes being
+# interpreted, -s stops it being echoed to the screen. It lands in a plain (unexported) shell variable, never in an argument or a file.
+read_owner_password() {
+  IFS= read -rs -p "Keystore password for '$ACCOUNT' (kept in memory only, never written): " OWNER_PW
+  echo >&2   # -s swallows the newline the user typed; restore the line break on stderr
+}
+# Pass: printf '%s' writes the bytes untouched (no trailing newline, no escape handling, which echo cannot promise) into a pipe
+# (process substitution, /dev/fd/N). The password is therefore never in a command line, an environment variable or a file on disk.
+# printf is a shell builtin, so it does not appear in the process list either.
+keystore_password_fd() { printf '%s' "$OWNER_PW"; }
+
+# Unlocks the keystore (read-only) and checks it is the owner's. Sets KS_ADDR. Dies with a clear message otherwise.
+unlock_keystore() {
+  KS_ADDR="$(cast wallet address --account "$ACCOUNT" --password-file <(keystore_password_fd) 2>/dev/null)" || die "Could not unlock the keystore '$ACCOUNT' (wrong password, or no such keystore in ~/.foundry/keystores)."
+  [[ "$(lower "$KS_ADDR")" == "$(lower "$OWNER")" ]] || die "Keystore '$ACCOUNT' is $KS_ADDR, not the owner $OWNER."
+}
+
+# Self-test: prove the password handling works before the real run. Unlocks the keystore, prints the address, sends NOTHING.
+if [[ "${1:-}" == "--check-keystore" ]]; then
+  need cast
+  say "Keystore self-test. Account: '$ACCOUNT' (set KEYSTORE_ACCOUNT to use another). This sends no transaction and reads no private keys."
+  read_owner_password
+  unlock_keystore
+  say "OK: the keystore '$ACCOUNT' unlocked. Address: $KS_ADDR (this is the owner $OWNER)."
+  say "Nothing was sent."
+  exit 0
+fi
+
 # ------------------------------------------------------------------ checks (read-only)
 need cast; need python3
 [[ -n "${AGENT_PRIVATE_KEY:-}" ]]   || die "export AGENT_PRIVATE_KEY in your shell first (the key is never read from a file)."
@@ -132,10 +163,9 @@ say "This will SEND REAL TRANSACTIONS on Aevum testnet, including a setAgent tha
 read -r -p "Type SEND to continue (anything else cancels): " ans
 [[ "$ans" == "SEND" ]] || die "Cancelled. Nothing was sent."
 
-read -r -s -p "Keystore password for '$ACCOUNT' (kept in memory only, never written): " OWNER_PW; echo
+read_owner_password
 # Check the password and the keystore address BEFORE any transaction is sent.
-KS_ADDR="$(cast wallet address --account "$ACCOUNT" --password-file <(printf '%s' "$OWNER_PW") 2>/dev/null)" || die "Could not unlock the keystore '$ACCOUNT' (wrong password?)."
-[[ "$(lower "$KS_ADDR")" == "$(lower "$OWNER")" ]] || die "Keystore '$ACCOUNT' is $KS_ADDR, not the owner $OWNER."
+unlock_keystore
 say "Keystore unlocked for $KS_ADDR."
 
 # ------------------------------------------------------------------ helpers
@@ -150,7 +180,7 @@ elif k == "blockNumber":
 else:
     print(v)' "$1"; }
 
-owner_send() { cast send "$@" --account "$ACCOUNT" --password-file <(printf '%s' "$OWNER_PW") --legacy --rpc-url "$RPC" --json; }
+owner_send() { cast send "$@" --account "$ACCOUNT" --password-file <(keystore_password_fd) --legacy --rpc-url "$RPC" --json; }
 agent_send() { cast send "$@" --private-key "$AGENT_PRIVATE_KEY" --legacy --rpc-url "$RPC" --json; }
 stranger_send() { cast send "$@" --private-key "$RELAYER_PRIVATE_KEY" --legacy --rpc-url "$RPC" --json; }
 
