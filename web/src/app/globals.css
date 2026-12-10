@@ -506,11 +506,12 @@ input.field {
 .chip.ok { background: var(--good-bg); color: var(--good); }
 .chip.warn { background: var(--warn-bg); color: var(--warn); }
 .chip.bad { background: var(--bad-bg); color: var(--bad); }
-.chip.idle { background: var(--surface-2); color: var(--text-faint); }
+.chip.idle, .chip.na { background: var(--surface-2); color: var(--text-faint); }
 .check-body { flex: 1 1 auto; min-width: 0; }
 .check-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-1) var(--sp-3); }
 .check-title { font-weight: 600; }
 .check-value { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.check-value.na { color: var(--text-muted); }
 .check-value.warn { color: var(--warn); }
 .check-value.bad { color: var(--bad); }
 .check-detail { margin-top: var(--sp-1); color: var(--text-muted); font-size: var(--fs-sm); }

@@ -2,13 +2,15 @@
 
 import { links, TUSD8_ADDRESS, erc20Abi } from "@aevum-kit/aevum";
 import { formatEther, formatUnits } from "viem";
-import { useAccount, useBalance, useBytecode, useReadContract, useWatchAsset } from "wagmi";
+import { useAccount, useBalance, useBytecode } from "wagmi";
 import { CheckIcon, CrossIcon, WarnIcon } from "@/components/Icons";
-import { useToken } from "@/components/useToken";
+import { useAddTokenAction, useToken, useTokenBalance } from "@/components/useToken";
 import { useNetwork } from "@/lib/network";
 import { short } from "@/lib/format";
+import { GAS_NOT_NEEDED, scoreChecks } from "@/lib/setup-score";
 
-type Status = "ok" | "warn" | "bad" | "idle";
+/** "na" = not needed here: shown neutrally and never counted as an item to fix. */
+type Status = "ok" | "warn" | "bad" | "idle" | "na";
 interface Check {
   title: string;
   status: Status;
@@ -19,8 +21,6 @@ interface Check {
 
 const DISCORD_FAUCET = "Verify in the QDay Discord, then run /faucet <your address> (1 tQDAY + 5 tUSD8, once). Docs › Get test tokens has the steps.";
 
-// Shown on a fork, where balances surprise people: they are the real testnet balances.
-const FORK_COPY = "Copied from Aevum testnet when the fork started. Spending it here doesn't touch the real testnet.";
 
 export default function SetupPage() {
   const { net, select } = useNetwork();
@@ -32,27 +32,10 @@ export default function SetupPage() {
   const token = useToken();
 
   const gas = useBalance({ address, chainId: appChain.id, query: { enabled: onChain } });
-  const tokenBal = useReadContract({
-    address: token.address,
-    abi: erc20Abi,
-    functionName: "balanceOf",
-    args: address ? [address] : undefined,
-    chainId: appChain.id,
-    query: { enabled: onChain && Boolean(token.address) },
-  });
+  const tokenBal = useTokenBalance();
   const code = useBytecode({ address: checkoutAddress, chainId: appChain.id, query: { enabled: Boolean(checkoutAddress) } });
 
-  // Wallets don't list tokens on custom networks by themselves. This asks the wallet to show it
-  // on the network it is on now (the app's network, since the button only shows when onChain).
-  const { watchAsset } = useWatchAsset();
-  const addToken =
-    onChain && token.address
-      ? {
-          label: `Add ${token.symbol} to wallet`,
-          onClick: () =>
-            watchAsset({ type: "ERC20", options: { address: token.address!, symbol: token.symbol, decimals: token.decimals } }),
-        }
-      : undefined;
+  const addToken = useAddTokenAction();
 
   const gasValue = gas.data?.value;
   const tokenValue = tokenBal.data;
@@ -72,13 +55,14 @@ export default function SetupPage() {
             detail: `Switch to ${appChain.name} (${appChain.id}). Your wallet will offer to add it.`,
             action: { label: "Switch network", onClick: () => select(net.key) },
           },
-    !onChain || gasValue === undefined
-      ? { title: `Gas (${appChain.nativeCurrency.symbol})`, status: "idle", value: "—", detail: "Pays for transactions. Gasless checkout doesn't need it." }
-      : gasValue > 0n
-        ? { title: `Gas (${appChain.nativeCurrency.symbol})`, status: "ok", value: `${Number(formatEther(gasValue)).toFixed(4)} ${appChain.nativeCurrency.symbol}`, detail: chainMode === "fork" ? FORK_COPY : "1 tQDAY covers hundreds of contract calls at 1 gwei." }
-        : chainMode === "aevum"
-          ? { title: "Gas (tQDAY)", status: "warn", value: "0 tQDAY", detail: DISCORD_FAUCET, action: { label: "Open web faucet", href: links.faucetWeb } }
-          : { title: "Gas", status: "warn", value: "0", detail: chainMode === "fork" ? "Give yourself tQDAY and tUSD8 with `make deal TO=<address>`." : "Import one of anvil's default accounts into your wallet (local chain only)." },
+    // Checkout is gasless (a relayer pays the network fee), so having no gas is not a problem to fix. It is only needed for the standard method.
+    {
+      title: `Gas (${appChain.nativeCurrency.symbol})`,
+      status: "na",
+      value: onChain && gasValue !== undefined ? `${Number(formatEther(gasValue)).toFixed(4)} ${appChain.nativeCurrency.symbol}` : "not needed",
+      detail: GAS_NOT_NEEDED,
+      action: onChain && gasValue === 0n && chainMode === "aevum" ? { label: "Open web faucet", href: links.faucetWeb } : undefined,
+    },
     !onChain || tokenValue === undefined
       ? { title: `${token.symbol} balance`, status: "idle", value: "—", detail: "The stablecoin the shop uses (6 decimals)." }
       : tokenValue > 0n
@@ -95,8 +79,8 @@ export default function SetupPage() {
           : { title: "Reversa contract", status: "bad", value: short(checkoutAddress), detail: `No contract at this address on ${appChain.name}. Check the address in web/.env.local.` },
   ];
 
-  const passed = checks.filter((c) => c.status === "ok").length;
-  const left = checks.length - passed;
+  // Rows that are "not needed" are shown but never counted: they are not items to fix.
+  const { passed, left, total } = scoreChecks(checks.map((c) => c.status));
 
   return (
     <main className="shell">
@@ -109,7 +93,7 @@ export default function SetupPage() {
         <div className="score" aria-live="polite">
           <span className="score-num">
             {passed}
-            <small> / {checks.length}</small>
+            <small> / {total}</small>
           </span>
           <span style={{ fontSize: 13, fontWeight: 600, color: left ? "var(--warn)" : "var(--good)" }}>
             {left ? `${left} item${left > 1 ? "s" : ""} to fix` : "Ready"}
