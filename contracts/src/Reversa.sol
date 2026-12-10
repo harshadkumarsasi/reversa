@@ -60,6 +60,7 @@ contract Reversa is ReentrancyGuard {
     uint8 public constant CODE_REFUND_EXCEEDS_PAID = 9;
     uint8 public constant CODE_PER_REFUND_CAP_EXCEEDED = 10;
     uint8 public constant CODE_DAILY_BUDGET_EXCEEDED = 11;
+    uint8 public constant CODE_TOTAL_BUDGET_EXCEEDED = 12;
 
     // ------------------------------------------------------------------
     // Config
@@ -82,6 +83,9 @@ contract Reversa is ReentrancyGuard {
     uint256 public dailyBudget;
     uint256 public windowStart;
     uint256 public windowSpent;
+    // Lifetime cap for the current agent config. `setAgent` resets `totalSpent` to 0.
+    uint256 public totalBudget;
+    uint256 public totalSpent;
 
     mapping(bytes32 orderKey => Order) private _orders;
 
@@ -94,7 +98,9 @@ contract Reversa is ReentrancyGuard {
         bytes32 indexed orderKey, address indexed payer, uint256 amount, uint8 reason, address indexed by
     );
     event Settled(bytes32 indexed orderKey, uint256 toMerchant, uint256 fee);
-    event AgentSet(address indexed agent, uint64 expiry, uint256 perRefundMax, uint256 dailyBudget);
+    event AgentSet(
+        address indexed agent, uint64 expiry, uint256 perRefundMax, uint256 dailyBudget, uint256 totalBudget
+    );
     event AgentRevoked(address indexed agent);
     /// @notice Full snapshot of the owner-changeable config after any change.
     event ConfigChanged(address payout, uint32 holdSeconds, uint16 feeBps, address feeRecipient);
@@ -104,7 +110,7 @@ contract Reversa is ReentrancyGuard {
     // Errors
     // ------------------------------------------------------------------
 
-    // Refund errors, one per previewRefund code (1..11).
+    // Refund errors, one per previewRefund code (1..12).
     error NotAuthorized();
     error AgentNotSet();
     error AgentExpired();
@@ -116,6 +122,7 @@ contract Reversa is ReentrancyGuard {
     error RefundExceedsPaid();
     error PerRefundCapExceeded();
     error DailyBudgetExceeded();
+    error TotalBudgetExceeded();
 
     // Other errors.
     error ZeroAddress();
@@ -167,9 +174,10 @@ contract Reversa is ReentrancyGuard {
     }
 
     /// @notice Pay with an EIP-3009 `ReceiveWithAuthorization` signed by `payer`. Anyone may submit it.
-    /// @dev The signed nonce must be `orderKeyOf(payer, orderId)` and the signed `to` must be this
-    ///      contract. That binds the signature to one (payer, orderId): it cannot pay a different
-    ///      order and cannot be replayed (the token marks the nonce used, and the order exists).
+    /// @dev The signed nonce must be `authNonce(payer, orderId)` and the signed `to` must be this
+    ///      contract. That binds the signature to one (contract, payer, orderId): it cannot pay a
+    ///      different order or deployment and cannot be replayed (the token marks the nonce used,
+    ///      and the order exists).
     function payWithAuthorization(
         bytes32 orderId,
         address payer,
@@ -180,9 +188,10 @@ contract Reversa is ReentrancyGuard {
         bytes32 r,
         bytes32 s
     ) external nonReentrant {
-        bytes32 key = _record(orderId, payer, amount);
+        bytes32 nonce = authNonce(payer, orderId);
+        _record(orderId, payer, amount);
         IERC3009(address(token)).receiveWithAuthorization(
-            payer, address(this), amount, validAfter, validBefore, key, v, r, s
+            payer, address(this), amount, validAfter, validBefore, nonce, v, r, s
         );
     }
 
@@ -204,6 +213,7 @@ contract Reversa is ReentrancyGuard {
                 windowSpent = 0;
             }
             windowSpent += amount;
+            totalSpent += amount;
         }
 
         Order storage o = _orders[orderKey];
@@ -239,11 +249,15 @@ contract Reversa is ReentrancyGuard {
     // Owner functions
     // ------------------------------------------------------------------
 
-    /// @notice Set (or replace) the refund agent and its limits. Starts a fresh 24h budget window.
-    function setAgent(address agent_, uint64 expiry, uint256 perRefundMax_, uint256 dailyBudget_)
-        external
-        onlyOwner
-    {
+    /// @notice Set (or replace) the refund agent and its limits. Starts a fresh 24h budget window
+    ///         and a fresh lifetime budget (`totalSpent = 0`).
+    function setAgent(
+        address agent_,
+        uint64 expiry,
+        uint256 perRefundMax_,
+        uint256 dailyBudget_,
+        uint256 totalBudget_
+    ) external onlyOwner {
         if (agent_ == address(0)) revert ZeroAddress();
         agent = agent_;
         agentActive = true;
@@ -252,7 +266,9 @@ contract Reversa is ReentrancyGuard {
         dailyBudget = dailyBudget_;
         windowStart = block.timestamp;
         windowSpent = 0;
-        emit AgentSet(agent_, expiry, perRefundMax_, dailyBudget_);
+        totalBudget = totalBudget_;
+        totalSpent = 0;
+        emit AgentSet(agent_, expiry, perRefundMax_, dailyBudget_, totalBudget_);
     }
 
     /// @notice Switch the agent off immediately.
@@ -301,6 +317,11 @@ contract Reversa is ReentrancyGuard {
         return keccak256(abi.encode(payer, orderId));
     }
 
+    /// @notice The EIP-3009 nonce `payer` must sign to pay `orderId` through this contract.
+    function authNonce(address payer, bytes32 orderId) public view returns (bytes32) {
+        return keccak256(abi.encode(address(this), payer, orderId));
+    }
+
     function orderOf(bytes32 orderKey) external view returns (Order memory) {
         return _orders[orderKey];
     }
@@ -314,11 +335,12 @@ contract Reversa is ReentrancyGuard {
         return Status.Held;
     }
 
-    /// @notice What the agent could still refund in the current 24h window.
-    function agentBudgetRemaining() public view returns (uint256) {
-        if (_windowExpired()) return dailyBudget;
-        if (windowSpent >= dailyBudget) return 0;
-        return dailyBudget - windowSpent;
+    /// @notice What the agent could still refund right now: the smaller of what is left in the
+    ///         current 24h window and what is left of its lifetime budget.
+    function agentBudgetRemaining() external view returns (uint256) {
+        uint256 daily = _dailyRemaining();
+        uint256 total = _totalRemaining();
+        return daily < total ? daily : total;
     }
 
     /// @notice Dry run of `refund` for `caller`. Returns 0 if it would succeed, else the error code.
@@ -349,7 +371,7 @@ contract Reversa is ReentrancyGuard {
         emit Paid(key, orderId, payer, amount);
     }
 
-    /// @dev The refund rules, in the exact order of SPEC.md §3. Returns the first failing code.
+    /// @dev The refund rules, in the exact order of SPEC.md §3 (+ §11 code 12). Returns the first failing code.
     function _refundCode(address caller, bytes32 orderKey, uint256 amount) private view returns (uint8) {
         bool isOwner = caller == owner;
         bool isAgent = !isOwner && caller == agent && agent != address(0);
@@ -370,10 +392,11 @@ contract Reversa is ReentrancyGuard {
         if (amount == 0) return CODE_ZERO_AMOUNT;
         if (amount > o.amount - o.refunded) return CODE_REFUND_EXCEEDS_PAID;
 
-        // 10-11: agent limits (the owner is exempt).
+        // 10-12: agent limits (the owner is exempt).
         if (isAgent) {
             if (amount > perRefundMax) return CODE_PER_REFUND_CAP_EXCEEDED;
-            if (amount > agentBudgetRemaining()) return CODE_DAILY_BUDGET_EXCEEDED;
+            if (amount > _dailyRemaining()) return CODE_DAILY_BUDGET_EXCEEDED;
+            if (amount > _totalRemaining()) return CODE_TOTAL_BUDGET_EXCEEDED;
         }
         return OK;
     }
@@ -389,7 +412,19 @@ contract Reversa is ReentrancyGuard {
         if (code == CODE_ZERO_AMOUNT) revert ZeroAmount();
         if (code == CODE_REFUND_EXCEEDS_PAID) revert RefundExceedsPaid();
         if (code == CODE_PER_REFUND_CAP_EXCEEDED) revert PerRefundCapExceeded();
-        revert DailyBudgetExceeded();
+        if (code == CODE_DAILY_BUDGET_EXCEEDED) revert DailyBudgetExceeded();
+        revert TotalBudgetExceeded();
+    }
+
+    function _dailyRemaining() private view returns (uint256) {
+        if (_windowExpired()) return dailyBudget;
+        if (windowSpent >= dailyBudget) return 0;
+        return dailyBudget - windowSpent;
+    }
+
+    function _totalRemaining() private view returns (uint256) {
+        if (totalSpent >= totalBudget) return 0;
+        return totalBudget - totalSpent;
     }
 
     function _windowExpired() private view returns (bool) {

@@ -48,14 +48,14 @@ Keying by `(payer, orderId)` stops front-running: nobody can block a customer's 
 
 Config set in the constructor and changeable by the owner: `token`, `owner`, `payout` (where merchant money goes), `holdSeconds`, `feeBps` (maximum 500 = 5%), `feeRecipient`, `paused`.
 
-Agent config: `agent`, `agentExpiry`, `perRefundMax`, `dailyBudget`, plus a rolling window (`windowStart`, `windowSpent`) that resets once 24 hours have passed.
+Agent config: `agent`, `agentExpiry`, `perRefundMax`, `dailyBudget`, `totalBudget` (§11), plus a rolling window (`windowStart`, `windowSpent`) that resets once 24 hours have passed.
 
 ## 3. Functions
 
 ### Payments (blocked while paused)
 
 - `pay(bytes32 orderId, uint256 amount)`: payer is `msg.sender`; pulls tUSD8 with `transferFrom`.
-- `payWithAuthorization(bytes32 orderId, address payer, uint256 amount, uint256 validAfter, uint256 validBefore, uint8 v, bytes32 r, bytes32 s)`: callable by anyone (the relayer). The EIP-3009 nonce must equal `orderKey(payer, orderId)`. Pulls with `receiveWithAuthorization(payer, address(this), ...)`.
+- `payWithAuthorization(bytes32 orderId, address payer, uint256 amount, uint256 validAfter, uint256 validBefore, uint8 v, bytes32 r, bytes32 s)`: callable by anyone (the relayer). The EIP-3009 nonce must equal `authNonce(payer, orderId)` = `keccak256(abi.encode(address(this), payer, orderId))` (see §11). Pulls with `receiveWithAuthorization(payer, address(this), ...)`.
 
 Both: revert on `amount == 0` or if the order already exists. They store the order with `releaseAt = now + holdSeconds` and emit `Paid(orderKey, orderId, payer, amount)`.
 
@@ -74,6 +74,7 @@ Checks, in this exact order, so the first failure names the error:
 7. `amount <= order.amount - order.refunded` (`RefundExceedsPaid`).
 8. If the caller is the agent: `amount <= perRefundMax` (`PerRefundCapExceeded`).
 9. If the caller is the agent: rolling 24h spend plus `amount <= dailyBudget` (`DailyBudgetExceeded`). Reset the window first if 24h have passed.
+10. If the caller is the agent: lifetime spend plus `amount <= totalBudget` (`TotalBudgetExceeded`, §11).
 
 Effects: `refunded += amount`, add to the agent's window spend if the caller is the agent, `token.transfer(order.payer, amount)`, emit `Refunded(orderKey, payer, amount, reason, msg.sender)`.
 
@@ -90,7 +91,7 @@ The owner is exempt from the agent limits (8 and 9) but not from the hold window
 
 ### Owner functions
 
-- `setAgent(address agent, uint64 expiry, uint256 perRefundMax, uint256 dailyBudget)`
+- `setAgent(address agent, uint64 expiry, uint256 perRefundMax, uint256 dailyBudget, uint256 totalBudget)` (§11)
 - `revokeAgent()`: takes effect immediately.
 - `setHoldSeconds(uint32)`: applies to new orders only.
 - `setFee(uint16 bps, address recipient)`: bps at most 500.
@@ -116,7 +117,7 @@ Index `orderKey` on the payment events. These events are the receipts, so keep t
 1. Every refund transfer goes to `order.payer`. Nothing else is ever a recipient of a refund.
 2. For every order, `refunded <= amount`.
 3. A settled order can never be refunded.
-4. Agent spend inside any 24h window never exceeds `dailyBudget`.
+4. Within each budget window, agent spend never exceeds `dailyBudget` (see §11 for the window-boundary limitation). Lifetime agent spend never exceeds `totalBudget`.
 5. Total tUSD8 paid out (refunds + settlements + fees) never exceeds total paid in, and the contract's token balance is at least the sum of unsettled, unrefunded amounts.
 6. The EIP-3009 authorization is bound to one `(payer, orderId)`. It cannot mark a different order as paid and cannot be replayed.
 7. Fees never exceed 5% of the settled amount.
@@ -172,3 +173,33 @@ Known limitation to document: the contract does not know prices. The app must co
     - `Paid(bytes32 indexed orderKey, bytes32 orderId, address indexed payer, uint256 amount)`
     - `Refunded(bytes32 indexed orderKey, address indexed payer, uint256 amount, uint8 reason, address indexed by)`
     - `Settled(bytes32 indexed orderKey, uint256 toMerchant, uint256 fee)`
+
+## 11. Changes in v1.2 (agreed with the owner, these override anything above that conflicts)
+
+### 11.1 Budget window: invariant 4 reworded, known limitation
+The agent's daily budget uses a **fixed 24h window**, not a sliding one. The window starts at `setAgent` (or at the first agent refund after the previous window ended) and lasts 24h; then `windowSpent` restarts at 0.
+
+**Known limitation:** an agent can spend its full `dailyBudget` just before a window ends and its full `dailyBudget` again just after, so up to **2 × `dailyBudget` in a short time**. Invariant 4 therefore says "within each budget window", not "in any 24h period". The lifetime cap below bounds the total damage regardless.
+
+### 11.2 Agent lifetime cap
+- `setAgent(agent, expiry, perRefundMax, dailyBudget, totalBudget)` gains `totalBudget`. The contract tracks `totalSpent`.
+- `setAgent` resets `totalSpent = 0` (a new agent config starts a new lifetime budget), as it resets the daily window.
+- Refund check 10 (agent only, after the daily check): `totalSpent + amount <= totalBudget`, else `TotalBudgetExceeded`.
+- `previewRefund` code **12 `TotalBudgetExceeded`**, with a matching custom error.
+- `agentBudgetRemaining()` = the smaller of (what is left in the current daily window) and (`totalBudget - totalSpent`, never below 0).
+- `AgentSet` event: `AgentSet(address indexed agent, uint64 expiry, uint256 perRefundMax, uint256 dailyBudget, uint256 totalBudget)`.
+- The owner is exempt, as with the other agent limits.
+
+### 11.3 Gasless nonce includes the contract address
+- EIP-3009 nonce = `keccak256(abi.encode(address(this), payer, orderId))`, exposed as the view `authNonce(address payer, bytes32 orderId)`.
+- `orderKey` is unchanged: `keccak256(abi.encode(payer, orderId))`.
+- Why: a second deployment (or a redeploy) can reuse an `orderId` for the same payer without hitting an already-used nonce. The signature is still bound to this contract twice: by the nonce and by the signed `to`.
+
+### 11.4 Choices confirmed where the spec was silent
+1. `token` and `owner` are set in the constructor and cannot be changed (no setters; §3's function list is the authority over §2's "changeable").
+2. An agent counts as expired once `block.timestamp >= agentExpiry`.
+3. `setAgent(address(0), ...)` reverts `ZeroAddress`. Owner-only functions revert `NotAuthorized` for anyone else. Paying an existing order reverts `AlreadyPaid`. `settle` checks, in order: `OrderNotFound`, `AlreadySettled`, `HoldWindowOpen`, `NothingToSettle`. `ConfigChanged(payout, holdSeconds, feeBps, feeRecipient)` is a full snapshot, also emitted by the constructor.
+4. Fee and payout are read at settle time, so an owner change also applies to orders still on hold. The fee stays capped at 5%.
+
+### 11.5 Deployment env vars
+`script/DeployReversa.s.sol` reads `OWNER` (default: deployer), `PAYOUT` (default: `OWNER`), `FEE_RECIPIENT` (default: `PAYOUT`), `FEE_BPS` (default 0) and `HOLD_SECONDS` (default 300, demo only). The token is always the real tUSD8. It only runs on chain 44005 or 440050 and refuses anvil's public accounts on 44005. Keys come only from the Foundry keystore (`--account`).

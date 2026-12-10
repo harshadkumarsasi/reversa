@@ -29,6 +29,7 @@ contract ReversaTest is Test {
     // Agent limits used in most tests.
     uint256 constant PER_REFUND = 20e6;
     uint256 constant DAILY = 30e6;
+    uint256 constant TOTAL = 1_000e6; // high enough not to interfere unless a test lowers it
     uint64 expiry;
 
     function setUp() public {
@@ -61,7 +62,7 @@ contract ReversaTest is Test {
 
     function _setAgent() internal {
         vm.prank(owner);
-        rev.setAgent(agent, expiry, PER_REFUND, DAILY);
+        rev.setAgent(agent, expiry, PER_REFUND, DAILY, TOTAL);
     }
 
     function _sign(bytes32 orderId, uint256 value, uint256 validBefore)
@@ -75,7 +76,7 @@ contract ReversaTest is Test {
             value: value,
             validAfter: 0,
             validBefore: validBefore,
-            nonce: rev.orderKeyOf(buyer, orderId)
+            nonce: rev.authNonce(buyer, orderId)
         });
         return Signing.signReceive(vm, buyerKey, token.DOMAIN_SEPARATOR(), a);
     }
@@ -92,6 +93,7 @@ contract ReversaTest is Test {
         if (code == 9) return Reversa.RefundExceedsPaid.selector;
         if (code == 10) return Reversa.PerRefundCapExceeded.selector;
         if (code == 11) return Reversa.DailyBudgetExceeded.selector;
+        if (code == 12) return Reversa.TotalBudgetExceeded.selector;
         revert("unknown code");
     }
 
@@ -285,7 +287,7 @@ contract ReversaTest is Test {
     function test_refund_code3_expiredAgent() public {
         bytes32 key = _payDefault();
         vm.prank(owner);
-        rev.setAgent(agent, uint64(block.timestamp + 10), PER_REFUND, DAILY);
+        rev.setAgent(agent, uint64(block.timestamp + 10), PER_REFUND, DAILY, TOTAL);
         vm.warp(block.timestamp + 10);
         _expectRefundFails(agent, key, 1e6, 3);
     }
@@ -357,6 +359,115 @@ contract ReversaTest is Test {
         _expectRefundFails(agent, key, 1, 11);
     }
 
+    function test_refund_code12_totalBudget() public {
+        vm.prank(owner);
+        rev.setHoldSeconds(10 days); // keep the order refundable across several windows
+        bytes32 key = _pay(buyer, ORDER, 200e6);
+        vm.prank(owner);
+        rev.setAgent(agent, uint64(block.timestamp + 30 days), PER_REFUND, DAILY, 50e6);
+
+        vm.prank(agent);
+        rev.refund(key, 20e6, 0);
+        vm.prank(agent);
+        rev.refund(key, 10e6, 0); // window 30/30, lifetime 30/50
+        _expectRefundFails(agent, key, 1, 11); // the daily limit is hit first
+
+        vm.warp(block.timestamp + 24 hours);
+        assertEq(rev.agentBudgetRemaining(), 20e6); // daily has 30 left, lifetime 20 → 20
+        vm.prank(agent);
+        rev.refund(key, 20e6, 0); // lifetime 50/50
+        assertEq(rev.totalSpent(), 50e6);
+        assertEq(rev.agentBudgetRemaining(), 0);
+        _expectRefundFails(agent, key, 1, 12); // window 20/30 still has room; lifetime is full
+    }
+
+    function test_refund_code12_newWindowDoesNotRefillLifetime() public {
+        vm.prank(owner);
+        rev.setHoldSeconds(10 days);
+        bytes32 key = _pay(buyer, ORDER, 200e6);
+        vm.prank(owner);
+        rev.setAgent(agent, uint64(block.timestamp + 30 days), PER_REFUND, DAILY, 25e6);
+        vm.prank(agent);
+        rev.refund(key, 20e6, 0);
+        vm.prank(agent);
+        rev.refund(key, 5e6, 0); // lifetime 25/25, window 25/30
+        _expectRefundFails(agent, key, 1, 12);
+
+        vm.warp(block.timestamp + 24 hours);
+        assertEq(rev.agentBudgetRemaining(), 0);
+        _expectRefundFails(agent, key, 1, 12);
+
+        // The owner is exempt.
+        vm.prank(owner);
+        rev.refund(key, 1e6, 0);
+
+        // setAgent starts a fresh lifetime budget.
+        vm.prank(owner);
+        rev.setAgent(agent, uint64(block.timestamp + 30 days), PER_REFUND, DAILY, 25e6);
+        assertEq(rev.totalSpent(), 0);
+        vm.prank(agent);
+        rev.refund(key, 1e6, 0);
+        assertEq(rev.totalSpent(), 1e6);
+    }
+
+    function test_refund_limitOrder_perRefundThenDailyThenTotal() public {
+        bytes32 key = _payDefault();
+        vm.prank(owner);
+        rev.setAgent(agent, expiry, PER_REFUND, DAILY, 5e6);
+        _expectRefundFails(agent, key, 21e6, 10); // over per-refund (20) and lifetime (5)
+        _expectRefundFails(agent, key, 10e6, 12); // fits per-refund and daily, not lifetime
+        vm.prank(agent);
+        rev.refund(key, 5e6, 0);
+        _expectRefundFails(agent, key, 1, 12);
+    }
+
+    function test_agentBudgetRemaining_isMinOfDailyAndTotal() public {
+        vm.prank(owner);
+        rev.setAgent(agent, expiry, PER_REFUND, DAILY, 12e6);
+        assertEq(rev.agentBudgetRemaining(), 12e6);
+        vm.prank(owner);
+        rev.setAgent(agent, expiry, PER_REFUND, DAILY, 100e6);
+        assertEq(rev.agentBudgetRemaining(), DAILY);
+    }
+
+    function test_authNonce_bindsContractPayerAndOrder() public {
+        Reversa other = new Reversa(IERC20(address(token)), owner, payout, HOLD, FEE_BPS, feeRecipient);
+        bytes32 n = rev.authNonce(buyer, ORDER);
+        assertEq(n, keccak256(abi.encode(address(rev), buyer, ORDER)));
+        assertTrue(n != other.authNonce(buyer, ORDER));
+        assertTrue(n != rev.authNonce(buyer2, ORDER));
+        assertTrue(n != rev.authNonce(buyer, keccak256("order-2")));
+        assertTrue(n != rev.orderKeyOf(buyer, ORDER));
+    }
+
+    /// The reason for decision 2: a redeploy that reuses an orderId no longer hits a used nonce.
+    function test_payWithAuthorization_sameOrderIdOnAnotherDeploymentWorks() public {
+        Reversa other = new Reversa(IERC20(address(token)), owner, payout, HOLD, FEE_BPS, feeRecipient);
+        uint256 deadline = block.timestamp + 1 hours;
+        (uint8 v, bytes32 r, bytes32 s) = _sign(ORDER, PRICE, deadline);
+        rev.payWithAuthorization(ORDER, buyer, PRICE, 0, deadline, v, r, s);
+
+        Signing.Auth memory a = Signing.Auth({
+            from: buyer,
+            to: address(other),
+            value: PRICE,
+            validAfter: 0,
+            validBefore: deadline,
+            nonce: other.authNonce(buyer, ORDER)
+        });
+        (v, r, s) = Signing.signReceive(vm, buyerKey, token.DOMAIN_SEPARATOR(), a);
+        other.payWithAuthorization(ORDER, buyer, PRICE, 0, deadline, v, r, s);
+        assertEq(token.balanceOf(address(other)), PRICE);
+    }
+
+    function test_payWithAuthorization_signatureForOtherDeploymentFails() public {
+        Reversa other = new Reversa(IERC20(address(token)), owner, payout, HOLD, FEE_BPS, feeRecipient);
+        uint256 deadline = block.timestamp + 1 hours;
+        (uint8 v, bytes32 r, bytes32 s) = _sign(ORDER, PRICE, deadline); // signed for `rev`
+        vm.expectRevert(MockUSD8.InvalidSignature.selector);
+        other.payWithAuthorization(ORDER, buyer, PRICE, 0, deadline, v, r, s);
+    }
+
     // Check order: the first failing rule names the error.
     function test_refund_checkOrder() public {
         bytes32 key = _payDefault();
@@ -371,7 +482,7 @@ contract ReversaTest is Test {
         // Revoked + expired + paused → AgentNotSet.
         assertEq(rev.previewRefund(agent, key, 0), 2);
         vm.prank(owner);
-        rev.setAgent(agent, uint64(block.timestamp), PER_REFUND, DAILY);
+        rev.setAgent(agent, uint64(block.timestamp), PER_REFUND, DAILY, TOTAL);
         // Expired + paused → AgentExpired.
         assertEq(rev.previewRefund(agent, key, 0), 3);
         // Owner: closed window beats zero amount.
@@ -505,7 +616,7 @@ contract ReversaTest is Test {
         _setAgent();
         address agent2 = makeAddr("agent2");
         vm.prank(owner);
-        rev.setAgent(agent2, expiry, PER_REFUND, DAILY);
+        rev.setAgent(agent2, expiry, PER_REFUND, DAILY, TOTAL);
         _expectRefundFails(agent, key, 1e6, 1);
         vm.prank(agent2);
         rev.refund(key, 1e6, 0);
@@ -515,7 +626,7 @@ contract ReversaTest is Test {
         _setAgent();
         vm.startPrank(agent);
         vm.expectRevert(Reversa.NotAuthorized.selector);
-        rev.setAgent(agent, type(uint64).max, type(uint256).max, type(uint256).max);
+        rev.setAgent(agent, type(uint64).max, type(uint256).max, type(uint256).max, type(uint256).max);
         vm.expectRevert(Reversa.NotAuthorized.selector);
         rev.revokeAgent();
         vm.expectRevert(Reversa.NotAuthorized.selector);
@@ -561,25 +672,29 @@ contract ReversaTest is Test {
         uint8 who,
         uint256 amount,
         uint256 elapsed,
-        bool pauseIt,
-        bool revokeIt,
         uint256 priorRefund,
-        bool missingOrder
+        uint8 flags // bit 0 pause, bit 1 revoke, bit 2 missing order, bit 3 agent spends first
     ) public {
         bytes32 key = _payDefault();
-        _setAgent();
-        priorRefund = bound(priorRefund, 0, PRICE);
+        vm.prank(owner);
+        // Lifetime budget below the daily one, so code 12 is reachable too.
+        rev.setAgent(agent, expiry, PER_REFUND, DAILY, 25e6);
+        if (flags & 8 != 0) {
+            vm.prank(agent);
+            rev.refund(key, 15e6, 0);
+        }
+        priorRefund = bound(priorRefund, 0, PRICE - rev.orderOf(key).refunded);
         if (priorRefund > 0) {
             vm.prank(owner);
             rev.refund(key, priorRefund, 0);
         }
         vm.startPrank(owner);
-        if (pauseIt) rev.pause();
-        if (revokeIt) rev.revokeAgent();
+        if (flags & 1 != 0) rev.pause();
+        if (flags & 2 != 0) rev.revokeAgent();
         vm.stopPrank();
         vm.warp(block.timestamp + bound(elapsed, 0, 2 * HOLD));
         amount = bound(amount, 0, PRICE + 1);
-        if (missingOrder) key = keccak256("missing");
+        if (flags & 4 != 0) key = keccak256("missing");
         address caller = [owner, agent, stranger][who % 3];
 
         uint8 code = rev.previewRefund(caller, key, amount);
@@ -750,13 +865,13 @@ contract ReversaTest is Test {
         vm.expectRevert(Reversa.InvalidHoldSeconds.selector);
         rev.setHoldSeconds(30 days + 1);
         vm.expectRevert(Reversa.ZeroAddress.selector);
-        rev.setAgent(address(0), expiry, PER_REFUND, DAILY);
+        rev.setAgent(address(0), expiry, PER_REFUND, DAILY, TOTAL);
         vm.stopPrank();
     }
 
     function test_setAgent_emits() public {
         vm.expectEmit(true, false, false, true, address(rev));
-        emit Reversa.AgentSet(agent, expiry, PER_REFUND, DAILY);
+        emit Reversa.AgentSet(agent, expiry, PER_REFUND, DAILY, TOTAL);
         _setAgent();
         vm.expectEmit(true, false, false, true, address(rev));
         emit Reversa.AgentRevoked(agent);
@@ -767,7 +882,7 @@ contract ReversaTest is Test {
     function test_strangerCannotCallOwnerFunctions() public {
         vm.startPrank(stranger);
         vm.expectRevert(Reversa.NotAuthorized.selector);
-        rev.setAgent(stranger, expiry, 1, 1);
+        rev.setAgent(stranger, expiry, 1, 1, 1);
         vm.expectRevert(Reversa.NotAuthorized.selector);
         rev.pause();
         vm.expectRevert(Reversa.NotAuthorized.selector);
