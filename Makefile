@@ -17,7 +17,7 @@ AMOUNT      ?= 100
 # `make fork` runs under its own chain ID so wallets and signatures never mix it up with the real testnet.
 FORK_CHAIN  := 440050
 
-.PHONY: help install build test test-fork test-web check anvil fork deploy-local deploy-fork deploy-aevum mint deal dev deploy-reversa-fork deploy-reversa-aevum
+.PHONY: help install build test test-fork test-web test-scripts check anvil fork deploy-local deploy-fork deploy-aevum mint deal dev deploy-reversa-fork deploy-reversa-aevum
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36mmake %-14s\033[0m %s\n", $$1, $$2}'
@@ -39,7 +39,10 @@ test-fork: ## Tests against the real tUSD8 on a local fork of Aevum (no funds ne
 test-web: ## Web app unit tests (price, nonce, errors, relay rules)
 	pnpm --filter web test
 
-check: build test test-fork test-web ## Everything CI runs
+test-scripts: ## Shell tests for the evidence script's keystore password handling (fake cast, sends nothing)
+	bash script/evidence/test-keystore.sh
+
+check: build test test-fork test-web test-scripts ## Everything CI runs
 	pnpm -r typecheck
 
 anvil: ## Empty local chain (31337) with Aevum's EVM rules

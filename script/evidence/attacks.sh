@@ -15,16 +15,19 @@
 #   KEYSTORE_ACCOUNT=name  (optional)            # the Foundry keystore to use for the owner. Default: aevum-deployer.
 #   script/evidence/attacks.sh        # asks for confirmation, then for the owner keystore password
 #
-# SECRETS: the two private keys come ONLY from environment variables you export in your own shell. This script
-# never reads a file for a secret and never writes one. The owner signs with the Foundry keystore. Its password is read once with `IFS= read -rs` (exactly as typed: no trimming, no backslash handling, no echo) into
-# a shell variable that is NOT exported, and is handed to `cast` with `printf '%s'` through a pipe (process substitution), so it is never in an argument, an
-# environment variable or a file. Honest limit: `cast` has no environment-variable form for a raw key, so for the few seconds each transaction takes,
-# the agent/relayer key is in that `cast` process's argument list (visible to the same user's `ps`). Use testnet-only keys, on your own machine.
+# SECRETS: the two private keys come ONLY from environment variables you export in your own shell. This script never reads a file for a secret.
+# The owner signs with the Foundry keystore. The password handling is in script/evidence/keystore-lib.sh (read it: it is short): it is read with
+# `IFS= read -rs`, kept only in an unexported variable, and given to `cast` through a short-lived private file (mode 600 in a mode-700 directory,
+# overwritten and deleted right after each command) or, if that does not work, by letting `cast` prompt you itself. Honest limits: while a file
+# exists the password is on disk for milliseconds (overwriting does not guarantee erasure on an SSD or APFS), and `cast` has no environment-variable
+# form for a raw key, so for the few seconds each transaction takes the agent/relayer key is in that `cast` process's argument list (visible to the same
+# user's `ps`). Use testnet-only keys, on your own machine.
 #
 # Needs: cast (Foundry), python3, a terminal. Works with macOS bash 3.2.
 # =============================================================================
 set -Eeuo pipefail
-cd "$(dirname "$0")/../.."
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR/../.."
 
 RPC="${RPC:-https://rpc-test.qday.info}"
 CHAIN_ID=44005
@@ -56,8 +59,8 @@ TOTAL_PAID=$(( A1_AMT + A3_AMT + A4_AMT + 3*A5_AMT + A6_AMT + A7_AMT + A8_AMT ))
 WORK="$(mktemp -d)"            # public data only (tx hashes); removed on exit
 RESULTS="$WORK/results.tsv"
 : > "$RESULTS"
-OWNER_PW=""                    # shell variable only, never exported
-trap 'rm -rf "$WORK"; OWNER_PW=""' EXIT
+trap 'wipe_pw_file; rm -rf "$WORK"; OWNER_PW=""' EXIT
+trap 'exit 130' INT TERM HUP
 
 say()  { printf '%s\n' "$*"; }
 die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -103,23 +106,9 @@ EOF
 
 if [[ "${1:-}" == "--plan" ]]; then print_plan; exit 0; fi
 
-# ------------------------------------------------------------------ keystore password handling
-# Read: `IFS= read -rs` keeps the password EXACTLY as typed: IFS= stops leading/trailing spaces being trimmed, -r stops backslashes being
-# interpreted, -s stops it being echoed to the screen. It lands in a plain (unexported) shell variable, never in an argument or a file.
-read_owner_password() {
-  IFS= read -rs -p "Keystore password for '$ACCOUNT' (kept in memory only, never written): " OWNER_PW
-  echo >&2   # -s swallows the newline the user typed; restore the line break on stderr
-}
-# Pass: printf '%s' writes the bytes untouched (no trailing newline, no escape handling, which echo cannot promise) into a pipe
-# (process substitution, /dev/fd/N). The password is therefore never in a command line, an environment variable or a file on disk.
-# printf is a shell builtin, so it does not appear in the process list either.
-keystore_password_fd() { printf '%s' "$OWNER_PW"; }
-
-# Unlocks the keystore (read-only) and checks it is the owner's. Sets KS_ADDR. Dies with a clear message otherwise.
-unlock_keystore() {
-  KS_ADDR="$(cast wallet address --account "$ACCOUNT" --password-file <(keystore_password_fd) 2>/dev/null)" || die "Could not unlock the keystore '$ACCOUNT' (wrong password, or no such keystore in ~/.foundry/keystores)."
-  [[ "$(lower "$KS_ADDR")" == "$(lower "$OWNER")" ]] || die "Keystore '$ACCOUNT' is $KS_ADDR, not the owner $OWNER."
-}
+# ------------------------------------------------------------------ keystore password handling (see keystore-lib.sh)
+# shellcheck source=keystore-lib.sh
+source "$SCRIPT_DIR/keystore-lib.sh"
 
 # Self-test: prove the password handling works before the real run. Unlocks the keystore, prints the address, sends NOTHING.
 if [[ "${1:-}" == "--check-keystore" ]]; then
@@ -127,7 +116,8 @@ if [[ "${1:-}" == "--check-keystore" ]]; then
   say "Keystore self-test. Account: '$ACCOUNT' (set KEYSTORE_ACCOUNT to use another). This sends no transaction and reads no private keys."
   read_owner_password
   unlock_keystore
-  say "OK: the keystore '$ACCOUNT' unlocked. Address: $KS_ADDR (this is the owner $OWNER)."
+  say "OK: the keystore '$ACCOUNT' unlocked (method: $PW_MODE). Address: $KS_ADDR (this is the owner $OWNER)."
+  [[ "$PW_MODE" == "prompt" ]] && say "Note: the file method did not work with this password, so the real run would ask for the password before each owner transaction."
   say "Nothing was sent."
   exit 0
 fi
@@ -180,7 +170,7 @@ elif k == "blockNumber":
 else:
     print(v)' "$1"; }
 
-owner_send() { cast send "$@" --account "$ACCOUNT" --password-file <(keystore_password_fd) --legacy --rpc-url "$RPC" --json; }
+owner_send() { owner_cast send "$@" --legacy --rpc-url "$RPC" --json; }
 agent_send() { cast send "$@" --private-key "$AGENT_PRIVATE_KEY" --legacy --rpc-url "$RPC" --json; }
 stranger_send() { cast send "$@" --private-key "$RELAYER_PRIVATE_KEY" --legacy --rpc-url "$RPC" --json; }
 
